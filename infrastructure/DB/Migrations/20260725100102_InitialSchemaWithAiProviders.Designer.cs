@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using VideoMaker.Infrastructure;
 using VideoMaker.Infrastructure.Data;
+using VideoMaker.Infrastructure.DB;
 
 #nullable disable
 

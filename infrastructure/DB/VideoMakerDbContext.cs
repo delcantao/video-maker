@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using VideoMaker.Domain;
 
-namespace VideoMaker.Infrastructure.Data;
+namespace VideoMaker.Infrastructure.DB;
 
 public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> options)
     : DbContext(options)

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure.Data;
+using VideoMaker.Infrastructure.DB;
 using VideoMaker.Infrastructure.Providers.Images;
 
 namespace VideoMaker.Infrastructure;

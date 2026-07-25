@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure.Data;
+using VideoMaker.Infrastructure.DB;
 
 namespace VideoMaker.Infrastructure;
 

@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure;
 using VideoMaker.Infrastructure.Data;
+using VideoMaker.Infrastructure.DB;
 
 namespace VideoMaker.Web.Pages.Projects;
 

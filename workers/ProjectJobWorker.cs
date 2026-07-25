@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure;
 using VideoMaker.Infrastructure.Data;
+using VideoMaker.Infrastructure.DB;
 
 namespace VideoMaker.Worker;
 

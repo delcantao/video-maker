@@ -2,10 +2,14 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using System.Text.Json.Serialization;
+using DotNetEnv;
 using VideoMaker.Infrastructure;
 using VideoMaker.Infrastructure.Data;
+using VideoMaker.Infrastructure.DB;
 using VideoMaker.Web;
-
+#if DEBUG
+Env.Load("D:/repos/_IA/VideoMaker/.env");
+#endif
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddRazorPages();
