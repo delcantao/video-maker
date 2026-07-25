@@ -1,0 +1,571 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using VideoMaker.Domain;
+using VideoMaker.Infrastructure;
+using VideoMaker.Infrastructure.Data;
+
+namespace VideoMaker.Web;
+
+public static class ApiEndpoints
+{
+    private static readonly JsonSerializerOptions RequestJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+    private static readonly JsonSerializerOptions SourceJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public static IEndpointRouteBuilder MapVideoMakerApi(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapPost("/projects", CreateProjectAsync);
+        endpoints.MapGet("/projects", GetProjectsAsync);
+        endpoints.MapGet("/projects/{id:guid}", GetProjectAsync);
+
+        endpoints.MapPost("/projects/{id:guid}/generate-script",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueProjectJobAsync(id, JobType.GenerateScript, db, token));
+        endpoints.MapPost("/projects/{id:guid}/generate-scenes",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueProjectJobAsync(id, JobType.GenerateScenes, db, token));
+        endpoints.MapPost("/projects/{id:guid}/generate-audio",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueProjectJobAsync(id, JobType.GenerateAudio, db, token));
+        endpoints.MapPost("/projects/{id:guid}/generate-assets",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueProjectJobAsync(id, JobType.GenerateAssets, db, token));
+        endpoints.MapPost("/projects/{id:guid}/generate-draft",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueProjectJobAsync(id, JobType.GenerateDraft, db, token));
+        endpoints.MapPost("/projects/{id:guid}/render",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueProjectJobAsync(id, JobType.Render, db, token));
+
+        endpoints.MapPost("/scene/{id:guid}/regenerate",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueSceneJobAsync(id, JobType.RegenerateSceneVisual, db, token));
+        endpoints.MapPost("/scene/{id:guid}/regenerate-audio",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueSceneJobAsync(id, JobType.RegenerateSceneAudio, db, token));
+        endpoints.MapPost("/scene/{id:guid}/regenerate-video",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueSceneJobAsync(id, JobType.RegenerateSceneVisual, db, token));
+        endpoints.MapPut("/scene/{id:guid}", UpdateSceneAsync);
+        return endpoints;
+    }
+
+    private static async Task<IResult> CreateProjectAsync(
+        HttpRequest request,
+        HttpResponse response,
+        VideoMakerDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var input = await ReadCreateRequestAsync(request, cancellationToken);
+        if (input is null || string.IsNullOrWhiteSpace(input.Question))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["question"] = ["Informe pelo menos uma pergunta."]
+            });
+        }
+
+        var question = input.Question.Trim();
+        if (question.Length > 8_000)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["question"] = ["A pergunta deve ter no máximo 8.000 caracteres."]
+            });
+        }
+
+        var project = new VideoProject
+        {
+            Title = string.IsNullOrWhiteSpace(input.Title)
+                ? CreateTitle(question)
+                : input.Title.Trim()[..Math.Min(input.Title.Trim().Length, 160)],
+            OriginalQuestion = question,
+            Status = ProjectStatus.Generating,
+            ProgressPercent = 2
+        };
+        project.Jobs.Add(new ProjectJob
+        {
+            ProjectId = project.Id,
+            Type = JobType.GenerateDraft
+        });
+
+        db.Projects.Add(project);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var appUrl = $"/app/projects/{project.Id}";
+        if (request.Headers.ContainsKey("HX-Request"))
+        {
+            response.Headers.Append("HX-Redirect", appUrl);
+            return Results.NoContent();
+        }
+
+        if (request.HasFormContentType)
+        {
+            return Results.Redirect(appUrl);
+        }
+
+        return Results.Created($"/projects/{project.Id}", new
+        {
+            project.Id,
+            project.Title,
+            project.OriginalQuestion,
+            Status = project.Status.ToString(),
+            project.ProgressPercent,
+            project.CreatedAt
+        });
+    }
+
+    private static async Task<IResult> GetProjectsAsync(
+        VideoMakerDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var projects = await db.Projects
+            .AsNoTracking()
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new
+            {
+                x.Id,
+                x.Title,
+                x.OriginalQuestion,
+                Status = x.Status.ToString(),
+                x.ProgressPercent,
+                SceneCount = x.Scenes.Count,
+                x.CreatedAt,
+                x.UpdatedAt
+            })
+            .ToListAsync(cancellationToken);
+        return Results.Ok(projects);
+    }
+
+    private static async Task<IResult> GetProjectAsync(
+        Guid id,
+        VideoMakerDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var project = await db.Projects
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(x => x.Script)
+            .Include(x => x.Scenes.OrderBy(scene => scene.Order))
+                .ThenInclude(x => x.Assets)
+            .Include(x => x.Jobs.OrderByDescending(job => job.CreatedAt).Take(10))
+            .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        if (project is null)
+        {
+            return Results.NotFound();
+        }
+
+        return Results.Ok(new
+        {
+            project.Id,
+            project.Title,
+            project.OriginalQuestion,
+            Status = project.Status.ToString(),
+            project.ProgressPercent,
+            project.FinalVideoPath,
+            project.LastError,
+            Script = project.Script?.FullText,
+            ScriptDetails = project.Script is null
+                ? null
+                : new
+                {
+                    project.Script.Title,
+                    project.Script.Hook,
+                    project.Script.FullText,
+                    project.Script.Conclusion,
+                    project.Script.Provider,
+                    project.Script.Model
+                },
+            project.CreatedAt,
+            project.UpdatedAt,
+            Scenes = project.Scenes.Select(scene => new
+            {
+                scene.Id,
+                scene.Order,
+                scene.Narration,
+                scene.DurationSeconds,
+                VisualType = scene.VisualType.ToString(),
+                scene.Prompt,
+                scene.Caption,
+                Status = scene.Status.ToString(),
+                scene.AudioDurationSeconds,
+                scene.VideoDurationSeconds,
+                scene.ExternalJobId,
+                scene.ErrorMessage,
+                scene.AttemptCount,
+                scene.StartedAt,
+                scene.CompletedAt,
+                Assets = scene.Assets.Select(asset => new
+                {
+                    asset.Id,
+                    Type = asset.Type.ToString(),
+                    asset.FilePath,
+                    asset.Provider,
+                    asset.Model,
+                    asset.ExternalJobId,
+                    asset.DurationSeconds,
+                    Source = ReadStockMediaAttribution(asset.SourceMetadataJson),
+                    asset.CreatedAt
+                })
+            }),
+            Jobs = project.Jobs.Select(job => new
+            {
+                job.Id,
+                Type = job.Type.ToString(),
+                Status = job.Status.ToString(),
+                job.Error,
+                job.CreatedAt,
+                job.StartedAt,
+                job.CompletedAt
+            })
+        });
+    }
+
+    private static async Task<IResult> QueueProjectJobAsync(
+        Guid projectId,
+        JobType type,
+        VideoMakerDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var project = await db.Projects.SingleOrDefaultAsync(
+            x => x.Id == projectId,
+            cancellationToken);
+        if (project is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (type == JobType.Render)
+        {
+            var scenes = await db.Scenes
+                .AsNoTracking()
+                .Include(x => x.Assets)
+                .Where(x => x.ProjectId == projectId)
+                .ToListAsync(cancellationToken);
+            var issue = FindRenderIssue(scenes);
+            if (issue is not null)
+            {
+                return Results.Conflict(new { error = issue });
+            }
+        }
+
+        var existing = await db.Jobs
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.ProjectId == projectId &&
+                     x.Type == type &&
+                     (x.Status == JobStatus.Pending || x.Status == JobStatus.Running),
+                cancellationToken);
+        if (existing is not null)
+        {
+            return Results.Accepted(value: new { existing.Id, Status = existing.Status.ToString() });
+        }
+
+        var job = new ProjectJob { ProjectId = projectId, Type = type };
+        db.Jobs.Add(job);
+        project.Status = type == JobType.Render
+            ? ProjectStatus.Rendering
+            : ProjectStatus.Generating;
+        if (type != JobType.Render)
+        {
+            project.FinalVideoPath = null;
+        }
+
+        project.LastError = null;
+        project.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.Accepted(value: new { job.Id, Status = job.Status.ToString() });
+    }
+
+    private static async Task<IResult> QueueSceneJobAsync(
+        Guid id,
+        JobType type,
+        VideoMakerDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var scene = await db.Scenes.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (scene is null)
+        {
+            return Results.NotFound();
+        }
+
+        var existing = await db.Jobs
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.SceneId == id &&
+                     x.Type == type &&
+                     (x.Status == JobStatus.Pending || x.Status == JobStatus.Running),
+                cancellationToken);
+        if (existing is not null)
+        {
+            return Results.Accepted(value: new { existing.Id, Status = existing.Status.ToString() });
+        }
+
+        scene.Status = type == JobType.RegenerateSceneAudio
+            ? SceneStatus.AudioGenerating
+            : SceneStatus.VisualGenerating;
+        var project = await db.Projects.SingleAsync(
+            x => x.Id == scene.ProjectId,
+            cancellationToken);
+        project.Status = ProjectStatus.Generating;
+        project.FinalVideoPath = null;
+        project.LastError = null;
+        project.UpdatedAt = DateTimeOffset.UtcNow;
+        db.Jobs.Add(new ProjectJob
+        {
+            ProjectId = scene.ProjectId,
+            SceneId = scene.Id,
+            Type = type
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.Accepted();
+    }
+
+    private static async Task<IResult> UpdateSceneAsync(
+        Guid id,
+        HttpRequest request,
+        VideoMakerDbContext db,
+        LocalFileStorage storage,
+        CancellationToken cancellationToken)
+    {
+        var scene = await db.Scenes
+            .Include(x => x.Assets)
+            .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (scene is null)
+        {
+            return Results.NotFound();
+        }
+
+        var input = await ReadSceneRequestAsync(request, cancellationToken);
+        if (input is null)
+        {
+            return Results.BadRequest();
+        }
+
+        var narrationChanged =
+            !string.IsNullOrWhiteSpace(input.Narration) &&
+            !scene.Narration.Equals(input.Narration.Trim(), StringComparison.Ordinal);
+        var promptChanged =
+            !string.IsNullOrWhiteSpace(input.Prompt) &&
+            !scene.Prompt.Equals(input.Prompt.Trim(), StringComparison.Ordinal);
+        var durationChanged =
+            input.DurationSeconds is not null &&
+            Math.Abs(scene.DurationSeconds - input.DurationSeconds.Value) > 0.01;
+        var visualTypeChanged =
+            input.VisualType is not null &&
+            scene.VisualType != input.VisualType.Value;
+
+        if (narrationChanged)
+        {
+            scene.Narration = input.Narration!.Trim();
+        }
+
+        if (promptChanged)
+        {
+            scene.Prompt = input.Prompt!.Trim();
+        }
+
+        if (durationChanged)
+        {
+            scene.DurationSeconds = Math.Clamp(input.DurationSeconds!.Value, 1, 60);
+        }
+
+        if (visualTypeChanged)
+        {
+            scene.VisualType = input.VisualType!.Value;
+        }
+
+        var invalidAssets = new List<Asset>();
+        if (narrationChanged || durationChanged)
+        {
+            invalidAssets.AddRange(scene.Assets.Where(
+                x => x.Type is AssetType.Audio or AssetType.Subtitle));
+            storage.Delete(scene.AlignmentFilePath);
+            scene.AlignmentFilePath = null;
+            scene.AudioDurationSeconds = null;
+        }
+
+        if (promptChanged || visualTypeChanged || durationChanged)
+        {
+            invalidAssets.AddRange(scene.Assets.Where(
+                x => x.Type is AssetType.Image or AssetType.Video));
+            storage.Delete(storage.GetSceneFile(
+                scene.ProjectId,
+                scene.Id,
+                "source.json"));
+            scene.VideoDurationSeconds = null;
+            scene.ExternalJobId = null;
+        }
+
+        var distinctInvalidAssets = invalidAssets.DistinctBy(x => x.Id).ToArray();
+        db.Assets.RemoveRange(distinctInvalidAssets);
+        DeleteAssetFiles(distinctInvalidAssets, storage);
+        scene.Assets.RemoveAll(x => distinctInvalidAssets.Contains(x));
+        scene.ErrorMessage = null;
+        scene.Status = !scene.Assets.Any(x => x.Type == AssetType.Audio)
+            ? SceneStatus.ScriptReady
+            : !scene.Assets.Any(x => x.Type is AssetType.Image or AssetType.Video)
+                ? SceneStatus.AudioReady
+                : SceneStatus.VisualReady;
+        var project = await db.Projects.SingleAsync(x => x.Id == scene.ProjectId, cancellationToken);
+        project.Status = ProjectStatus.WaitingApproval;
+        project.FinalVideoPath = null;
+        project.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.NoContent();
+    }
+
+    private static async Task<CreateProjectRequest?> ReadCreateRequestAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.HasFormContentType)
+        {
+            var form = await request.ReadFormAsync(cancellationToken);
+            return new CreateProjectRequest(
+                form["question"].ToString(),
+                form["title"].ToString());
+        }
+
+        return await JsonSerializer.DeserializeAsync<CreateProjectRequest>(
+            request.Body,
+            RequestJsonOptions,
+            cancellationToken);
+    }
+
+    private static async Task<UpdateSceneRequest?> ReadSceneRequestAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!request.HasFormContentType)
+        {
+            return await JsonSerializer.DeserializeAsync<UpdateSceneRequest>(
+                request.Body,
+                RequestJsonOptions,
+                cancellationToken);
+        }
+
+        var form = await request.ReadFormAsync(cancellationToken);
+        _ = double.TryParse(
+            form["durationSeconds"],
+            System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var duration);
+        _ = Enum.TryParse<VisualType>(form["visualType"], ignoreCase: true, out var visualType);
+        return new UpdateSceneRequest(
+            form["narration"],
+            duration > 0 ? duration : null,
+            form["prompt"],
+            visualType);
+    }
+
+    private static string CreateTitle(string question)
+    {
+        var firstLine = question
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault() ?? "Novo vídeo";
+        firstLine = firstLine.Trim().TrimEnd('?', '.', '!');
+        return firstLine.Length <= 80 ? firstLine : firstLine[..77].TrimEnd() + "…";
+    }
+
+    private static StockMediaAttribution? ReadStockMediaAttribution(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            var source = JsonSerializer.Deserialize<StockMediaAsset>(
+                json,
+                SourceJsonOptions);
+            return source is null
+                ? null
+                : new StockMediaAttribution(
+                    source.ProviderAssetId,
+                    source.SourceUrl,
+                    source.AuthorName,
+                    source.AuthorUrl,
+                    source.LicenseName,
+                    source.LicenseUrl,
+                    source.SearchQuery,
+                    source.RetrievedAt,
+                    source.DownloadedAt);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? FindRenderIssue(IReadOnlyList<Scene> scenes)
+    {
+        if (scenes.Count == 0)
+        {
+            return "O projeto ainda não possui cenas.";
+        }
+
+        foreach (var scene in scenes.OrderBy(x => x.Order))
+        {
+            if (scene.Status == SceneStatus.NeedsReview)
+            {
+                return $"A cena {scene.Order} precisa de revisão.";
+            }
+
+            if (!scene.Assets.Any(x => x.Type == AssetType.Audio))
+            {
+                return $"Gere novamente a narração da cena {scene.Order}.";
+            }
+
+            if (!scene.Assets.Any(x => x.Type == AssetType.Subtitle))
+            {
+                return $"Gere novamente a narração da cena {scene.Order} para criar a legenda.";
+            }
+
+            if (!scene.Assets.Any(x => x.Type is AssetType.Image or AssetType.Video))
+            {
+                return $"Gere novamente o visual da cena {scene.Order}.";
+            }
+        }
+
+        return null;
+    }
+
+    private static void DeleteAssetFiles(
+        IEnumerable<Asset> assets,
+        LocalFileStorage storage)
+    {
+        foreach (var asset in assets)
+        {
+            storage.Delete(asset.FilePath);
+        }
+    }
+
+    private sealed record CreateProjectRequest(string Question, string? Title);
+
+    private sealed record UpdateSceneRequest(
+        string? Narration,
+        double? DurationSeconds,
+        string? Prompt,
+        VisualType? VisualType);
+
+    private sealed record StockMediaAttribution(
+        string ProviderAssetId,
+        string SourceUrl,
+        string? AuthorName,
+        string? AuthorUrl,
+        string? LicenseName,
+        string? LicenseUrl,
+        string SearchQuery,
+        DateTimeOffset RetrievedAt,
+        DateTimeOffset? DownloadedAt);
+}

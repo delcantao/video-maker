@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+.idea/
+data/
+*.user
+*.suo
+.env
+docker-compose.override.yml
+*service-account*.json

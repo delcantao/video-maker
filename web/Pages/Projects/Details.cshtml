@@ -1,0 +1,10 @@
+@page "/app/projects/{id:guid}"
+@model VideoMaker.Web.Pages.Projects.DetailsModel
+@{
+    ViewData["Title"] = Model.Workspace.Title;
+}
+
+<section class="workspace-shell">
+    <a class="back-link" href="/app/projects">← Todos os projetos</a>
+    <partial name="_ProjectWorkspace" model="Model.Workspace" />
+</section>

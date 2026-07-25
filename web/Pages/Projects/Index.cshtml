@@ -1,0 +1,35 @@
+@page "/app/projects"
+@model VideoMaker.Web.Pages.Projects.IndexModel
+@{
+    ViewData["Title"] = "Projetos";
+}
+
+<section class="page-shell">
+    <div class="page-heading">
+        <div>
+            <span class="eyebrow">BIBLIOTECA</span>
+            <h1>Seus projetos</h1>
+            <p>Todos os vídeos em preparação, revisão ou já finalizados.</p>
+        </div>
+        <a class="primary-button" href="/">+ Novo projeto</a>
+    </div>
+
+    @if (Model.Projects.Count == 0)
+    {
+        <div class="empty-state">
+            <div class="empty-icon">?</div>
+            <h2>Nenhum projeto ainda</h2>
+            <p>Comece com uma pergunta. O restante do pipeline acontece automaticamente.</p>
+            <a class="primary-button" href="/">Criar primeiro projeto</a>
+        </div>
+    }
+    else
+    {
+        <div class="project-grid project-grid-all">
+            @foreach (var project in Model.Projects)
+            {
+                <partial name="_ProjectCard" model="project" />
+            }
+        </div>
+    }
+</section>

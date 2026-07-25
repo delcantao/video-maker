@@ -1,0 +1,155 @@
+namespace VideoMaker.Domain;
+
+public interface ITextGenerationService
+{
+    Task<GeneratedScript> GenerateScriptAsync(
+        ScriptGenerationRequest request,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<GeneratedScene>> GenerateScenesAsync(
+        SceneGenerationRequest request,
+        CancellationToken cancellationToken);
+}
+
+public sealed class ScriptGenerationRequest
+{
+    public string OriginalQuestion { get; set; } = "";
+    public string Language { get; set; } = "pt-BR";
+    public int DesiredDurationSeconds { get; set; } = 60;
+    public string TargetAudience { get; set; } = "público geral";
+    public string Style { get; set; } = "educativo, claro e direto";
+    public string? Notes { get; set; }
+}
+
+public sealed class GeneratedScript
+{
+    public string Title { get; set; } = "";
+    public string Hook { get; set; } = "";
+    public string FullNarration { get; set; } = "";
+    public string Conclusion { get; set; } = "";
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+}
+
+public sealed class SceneGenerationRequest
+{
+    public string OriginalQuestion { get; set; } = "";
+    public string Script { get; set; } = "";
+    public int DesiredDurationSeconds { get; set; } = 60;
+    public string VideoFormat { get; set; } = "16:9";
+}
+
+public sealed class GeneratedScene
+{
+    public int Order { get; set; }
+    public string Narration { get; set; } = "";
+    public string VisualType { get; set; } = "";
+    public string VisualPrompt { get; set; } = "";
+    public string Caption { get; set; } = "";
+    public int SuggestedVideoDurationSeconds { get; set; }
+}
+
+public interface ITextToSpeechService
+{
+    Task<SpeechGenerationResult> GenerateAsync(
+        SpeechGenerationRequest request,
+        CancellationToken cancellationToken);
+}
+
+public sealed class SpeechGenerationRequest
+{
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public string Text { get; set; } = "";
+    public string? PreviousText { get; set; }
+    public string? NextText { get; set; }
+    public double TargetDurationSeconds { get; set; }
+}
+
+public sealed class SpeechGenerationResult
+{
+    public string AudioFilePath { get; set; } = "";
+    public double DurationSeconds { get; set; }
+    public IReadOnlyList<SpeechAlignmentItem> Alignment { get; set; } = [];
+    public string? AlignmentFilePath { get; set; }
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+}
+
+public sealed class SpeechAlignmentItem
+{
+    public string Text { get; set; } = "";
+    public double StartSeconds { get; set; }
+    public double EndSeconds { get; set; }
+}
+
+public interface IVideoGenerationService
+{
+    Task<VideoGenerationResult> GenerateAsync(
+        VideoGenerationRequest request,
+        CancellationToken cancellationToken);
+}
+
+public sealed class VideoGenerationRequest
+{
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public string Prompt { get; set; } = "";
+    public int DurationSeconds { get; set; }
+    public string AspectRatio { get; set; } = "16:9";
+    public string Resolution { get; set; } = "1080p";
+    public string? FirstFrameImagePath { get; set; }
+}
+
+public sealed class VideoGenerationResult
+{
+    public string VideoFilePath { get; set; } = "";
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string? ExternalJobId { get; set; }
+    public int DurationSeconds { get; set; }
+}
+
+public interface IImageGenerationService
+{
+    Task<ImageGenerationResult> GenerateAsync(
+        ImageGenerationRequest request,
+        CancellationToken cancellationToken);
+}
+
+public sealed class ImageGenerationRequest
+{
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public string Prompt { get; set; } = "";
+}
+
+public sealed class ImageGenerationResult
+{
+    public string ImageFilePath { get; set; } = "";
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+}
+
+public interface IVideoRenderer
+{
+    Task<string> RenderAsync(
+        VideoProject project,
+        IReadOnlyList<Scene> scenes,
+        CancellationToken cancellationToken);
+}
+
+public interface IProjectPipeline
+{
+    Task ExecuteAsync(ProjectJob job, CancellationToken cancellationToken);
+}
+
+public sealed class ProviderException(
+    string userMessage,
+    bool isTransient = false,
+    Exception? innerException = null)
+    : Exception(userMessage, innerException)
+{
+    public string UserMessage { get; } = userMessage;
+    public bool IsTransient { get; } = isTransient;
+}

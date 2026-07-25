@@ -1,0 +1,63 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Criar vídeo";
+}
+
+<section class="hero">
+    <div class="hero-copy">
+        <span class="eyebrow">DA PERGUNTA AO VÍDEO</span>
+        <h1>Qual ideia você quer<br /><span>transformar em vídeo?</span></h1>
+        <p>Digite uma ou mais perguntas. A fábrica prepara o roteiro, a narração, as cenas e as mídias para você revisar antes da renderização.</p>
+    </div>
+
+    <form class="prompt-box"
+          method="post"
+          action="/projects"
+          hx-post="/projects"
+          hx-swap="none"
+          hx-disabled-elt="button"
+          aria-label="Criar novo projeto">
+        <label for="question">Sua pergunta</label>
+        <textarea id="question"
+                  name="question"
+                  required
+                  maxlength="8000"
+                  autofocus
+                  placeholder="Ex.: Por que o céu é azul?&#10;Como os satélites da Starlink se comunicam?"></textarea>
+        <div class="prompt-footer">
+            <div class="pipeline-hint" aria-label="Etapas automáticas">
+                <span>Roteiro</span><i></i><span>Cenas</span><i></i><span>Mídia</span>
+            </div>
+            <button class="primary-button" type="submit">
+                <span>Gerar projeto</span>
+                <span aria-hidden="true">→</span>
+            </button>
+        </div>
+    </form>
+
+    <div class="trust-row">
+        <span>✓ Editável antes do render</span>
+        <span>✓ Cenas de 5–12 segundos</span>
+        <span>✓ Pipeline assíncrono</span>
+    </div>
+</section>
+
+@if (Model.RecentProjects.Count > 0)
+{
+    <section class="recent-section">
+        <div class="section-heading">
+            <div>
+                <span class="eyebrow">CONTINUE DE ONDE PAROU</span>
+                <h2>Projetos recentes</h2>
+            </div>
+            <a class="text-link" href="/app/projects">Ver todos →</a>
+        </div>
+        <div class="project-grid">
+            @foreach (var project in Model.RecentProjects)
+            {
+                <partial name="_ProjectCard" model="project" />
+            }
+        </div>
+    </section>
+}

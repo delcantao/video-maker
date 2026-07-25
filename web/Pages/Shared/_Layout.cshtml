@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Transforme perguntas em vídeos educativos narrados." />
+    <title>@ViewData["Title"] · AI Video Factory</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="/">
+            <span class="brand-mark" aria-hidden="true">V</span>
+            <span>AI Video Factory</span>
+        </a>
+        <nav aria-label="Navegação principal">
+            <a href="/">Criar</a>
+            <a href="/app/projects">Projetos</a>
+        </nav>
+    </header>
+    <main>
+        @RenderBody()
+    </main>
+    <footer>
+        <span>MVP com provedores fake</span>
+        <span>Roteiro → cenas → mídia → render</span>
+    </footer>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

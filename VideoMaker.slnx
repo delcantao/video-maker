@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="domain/VideoMaker.Domain.csproj" />
+  <Project Path="infrastructure/VideoMaker.Infrastructure.csproj" />
+  <Project Path="tests/VideoMaker.Tests.csproj" />
+  <Project Path="web/VideoMaker.Web.csproj" />
+  <Project Path="workers/VideoMaker.Worker.csproj" />
+</Solution>

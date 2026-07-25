@@ -1,0 +1,102 @@
+x-ai-environment: &ai-environment
+  AiProviders__Text__Provider: ${AiProviders__Text__Provider:-Fake}
+  AiProviders__Text__Model: ${AiProviders__Text__Model:-gpt-5.6}
+  AiProviders__Text__ApiKey: ${AiProviders__Text__ApiKey:-}
+  AiProviders__Speech__Provider: ${AiProviders__Speech__Provider:-Fake}
+  AiProviders__Speech__Model: ${AiProviders__Speech__Model:-eleven_v3}
+  AiProviders__Speech__ApiKey: ${AiProviders__Speech__ApiKey:-}
+  AiProviders__Speech__VoiceId: ${AiProviders__Speech__VoiceId:-}
+  AiProviders__Speech__LanguageCode: ${AiProviders__Speech__LanguageCode:-pt}
+  AiProviders__Speech__OutputFormat: ${AiProviders__Speech__OutputFormat:-mp3_44100_128}
+  AiProviders__Speech__Stability: ${AiProviders__Speech__Stability:-0.55}
+  AiProviders__Speech__SimilarityBoost: ${AiProviders__Speech__SimilarityBoost:-0.8}
+  AiProviders__Speech__Style: ${AiProviders__Speech__Style:-0.2}
+  AiProviders__Speech__SpeakerBoost: ${AiProviders__Speech__SpeakerBoost:-true}
+  AiProviders__Video__Provider: ${AiProviders__Video__Provider:-Fake}
+  AiProviders__Video__Model: ${AiProviders__Video__Model:-veo-3.1-generate-001}
+  AiProviders__Video__GoogleProjectId: ${AiProviders__Video__GoogleProjectId:-}
+  AiProviders__Video__Location: ${AiProviders__Video__Location:-us-central1}
+  AiProviders__Video__AspectRatio: ${AiProviders__Video__AspectRatio:-16:9}
+  AiProviders__Video__Resolution: ${AiProviders__Video__Resolution:-1080p}
+  AiProviders__Video__GenerateAudio: ${AiProviders__Video__GenerateAudio:-false}
+  AiProviders__Video__PollIntervalSeconds: ${AiProviders__Video__PollIntervalSeconds:-10}
+  AiProviders__Video__TimeoutMinutes: ${AiProviders__Video__TimeoutMinutes:-15}
+  AiProviders__Image__Provider: Fake
+  AiProviders__Fake__DelayMilliseconds: ${AiProviders__Fake__DelayMilliseconds:-500}
+  StockMedia__Enabled: ${StockMedia__Enabled:-true}
+  StockMedia__Mode: ${StockMedia__Mode:-Fake}
+  StockMedia__DownloadAssets: ${StockMedia__DownloadAssets:-true}
+  StockMedia__PreferredMediaType: ${StockMedia__PreferredMediaType:-Video}
+  StockMedia__FallbackToImage: ${StockMedia__FallbackToImage:-true}
+  StockMedia__CacheMinutes: ${StockMedia__CacheMinutes:-1440}
+  StockMedia__MaxDownloadBytes: ${StockMedia__MaxDownloadBytes:-104857600}
+  StockMedia__Providers__0__Name: ${StockMedia__Providers__0__Name:-Pexels}
+  StockMedia__Providers__0__Enabled: ${StockMedia__Providers__0__Enabled:-true}
+  StockMedia__Providers__0__Priority: ${StockMedia__Providers__0__Priority:-1}
+  StockMedia__Providers__1__Name: ${StockMedia__Providers__1__Name:-Pixabay}
+  StockMedia__Providers__1__Enabled: ${StockMedia__Providers__1__Enabled:-true}
+  StockMedia__Providers__1__Priority: ${StockMedia__Providers__1__Priority:-2}
+  Pexels__Enabled: ${Pexels__Enabled:-true}
+  Pexels__ApiKey: ${Pexels__ApiKey:-}
+  Pexels__BaseUrl: ${Pexels__BaseUrl:-https://api.pexels.com}
+  Pixabay__Enabled: ${Pixabay__Enabled:-true}
+  Pixabay__ApiKey: ${Pixabay__ApiKey:-}
+  Pixabay__BaseUrl: ${Pixabay__BaseUrl:-https://pixabay.com/api}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: videomaker
+      POSTGRES_USER: videomaker
+      POSTGRES_PASSWORD: videomaker
+    ports:
+      - "5555:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U videomaker -d videomaker"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    environment:
+      <<: *ai-environment
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Default: Host=db;Port=5432;Database=videomaker;Username=videomaker;Password=videomaker
+      AssetStorage__RootPath: /app/data/assets
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - media-data:/app/data
+
+  worker:
+    build:
+      context: .
+      dockerfile: workers/Dockerfile
+    environment:
+      <<: *ai-environment
+      ConnectionStrings__Default: Host=db;Port=5432;Database=videomaker;Username=videomaker;Password=videomaker
+      AssetStorage__RootPath: /app/data/assets
+      Ffmpeg__ExecutablePath: ffmpeg
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+      Worker__MaxConcurrentTextJobs: ${Worker__MaxConcurrentTextJobs:-2}
+      Worker__MaxConcurrentSpeechJobs: ${Worker__MaxConcurrentSpeechJobs:-2}
+      Worker__MaxConcurrentVideoJobs: ${Worker__MaxConcurrentVideoJobs:-1}
+      Worker__MaxAttempts: ${Worker__MaxAttempts:-3}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - media-data:/app/data
+
+volumes:
+  postgres-data:
+  media-data:

@@ -1,0 +1,349 @@
+@model ProjectWorkspaceViewModel
+@{
+    var trigger = Model.IsBusy ? "every 2s, refresh" : "refresh";
+}
+<div id="workspace"
+     class="workspace"
+     hx-get="/app/projects/@Model.Id?handler=Workspace"
+     hx-trigger="@trigger"
+     hx-swap="outerHTML">
+    <header class="workspace-header">
+        <div class="workspace-title">
+            <div class="title-row">
+                <span class="status status-@Model.Status.ToString().ToLowerInvariant()">@StatusLabel(Model.Status)</span>
+                <span class="progress-number">@Model.ProgressPercent%</span>
+            </div>
+            <h1>@Model.Title</h1>
+            <p>@Model.Question</p>
+        </div>
+        <div class="workspace-actions">
+            <button class="secondary-button"
+                    hx-post="/projects/@Model.Id/generate-draft"
+                    hx-swap="none"
+                    hx-disabled-elt="this"
+                    hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                Gerar tudo novamente
+            </button>
+            <button class="primary-button"
+                    hx-post="/projects/@Model.Id/render"
+                    hx-swap="none"
+                    hx-disabled-elt="this"
+                    hx-on::after-request="htmx.trigger('#workspace', 'refresh')"
+                    disabled="@(!Model.CanRender)">
+                @(Model.Status == ProjectStatus.Rendering ? "Renderizando…" : "Renderizar vídeo")
+            </button>
+        </div>
+    </header>
+
+    <div class="large-progress" aria-label="Progresso: @Model.ProgressPercent%">
+        <span style="width: @Model.ProgressPercent%"></span>
+    </div>
+
+    <section class="provider-diagnostics" aria-label="Provedores ativos">
+        <div><span>Texto</span><strong>@Model.Providers.Text</strong></div>
+        <div><span>Voz</span><strong>@Model.Providers.Speech</strong></div>
+        <div><span>Vídeo</span><strong>@Model.Providers.Video</strong></div>
+        <div><span>Imagem</span><strong>@Model.Providers.Image</strong></div>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(Model.LastError))
+    {
+        <div class="error-banner">
+            <strong>O pipeline parou nesta etapa.</strong>
+            <span>@Model.LastError</span>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Model.FinalVideoPath))
+    {
+        <section class="final-video">
+            <div class="final-video-copy">
+                <span class="eyebrow">VÍDEO FINAL</span>
+                <h2>Pronto para assistir</h2>
+                <p>O arquivo inclui as cenas, a narração fake e as legendas renderizadas.</p>
+                <a class="primary-button" href="/media/@Model.FinalVideoPath" download>Download MP4 ↓</a>
+            </div>
+            <video controls preload="metadata" src="/media/@Model.FinalVideoPath"></video>
+        </section>
+    }
+
+    <div class="workspace-grid">
+        <aside class="script-panel">
+            <div class="panel-heading">
+                <div>
+                    <span class="eyebrow">ROTEIRO</span>
+                    <h2>Texto completo</h2>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(Model.Script))
+                {
+                    <span class="word-count">@Model.Script.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length palavras</span>
+                }
+            </div>
+            @if (string.IsNullOrWhiteSpace(Model.Script))
+            {
+                <div class="loading-copy">
+                    <span></span><span></span><span></span><span></span>
+                    <p>Preparando o roteiro…</p>
+                </div>
+            }
+            else
+            {
+                <div class="script-copy">@Model.Script</div>
+            }
+            <div class="panel-actions">
+                <button class="text-button"
+                        hx-post="/projects/@Model.Id/generate-script"
+                        hx-swap="none"
+                        hx-disabled-elt="this"
+                        hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                    Regenerar roteiro
+                </button>
+                <button class="text-button"
+                        hx-post="/projects/@Model.Id/generate-scenes"
+                        hx-swap="none"
+                        hx-disabled-elt="this"
+                        hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                    Recriar cenas
+                </button>
+            </div>
+        </aside>
+
+        <section class="timeline-panel">
+            <div class="panel-heading timeline-heading">
+                <div>
+                    <span class="eyebrow">TIMELINE</span>
+                    <h2>@Model.Scenes.Count cenas</h2>
+                </div>
+                <span class="total-time">@FormatDuration(Model.Scenes.Sum(x => x.DurationSeconds)) total</span>
+            </div>
+
+            @if (Model.Scenes.Count == 0)
+            {
+                <div class="timeline-empty">
+                    <div class="timeline-line"></div>
+                    <p>As cenas aparecerão aqui assim que o roteiro for dividido.</p>
+                </div>
+            }
+            else
+            {
+                <div class="timeline" role="list" aria-label="Cenas do vídeo">
+                    @foreach (var scene in Model.Scenes)
+                    {
+                        <article class="scene-card" role="listitem">
+                            <div class="scene-preview">
+                                @if (string.IsNullOrWhiteSpace(scene.VisualPath))
+                                {
+                                    <div class="preview-placeholder">
+                                        <span>@scene.Order.ToString("00")</span>
+                                        <small>@SceneStatusLabel(scene.Status)</small>
+                                    </div>
+                                }
+                                else if (scene.VisualAssetType == AssetType.Video &&
+                                         scene.VisualPath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    <video muted loop autoplay playsinline src="/media/@scene.VisualPath"></video>
+                                }
+                                else
+                                {
+                                    <img src="/media/@scene.VisualPath" alt="Preview da cena @scene.Order" loading="lazy" />
+                                }
+                                <span class="scene-number">@scene.Order.ToString("00")</span>
+                                <span class="scene-duration">@scene.DurationSeconds.ToString("0.#")s</span>
+                            </div>
+
+                            <div class="scene-body">
+                                <div class="scene-meta">
+                                    <span>@VisualLabel(scene.VisualType)</span>
+                                    <span class="scene-state state-@scene.Status.ToString().ToLowerInvariant()">@SceneStatusLabel(scene.Status)</span>
+                                </div>
+                                <div class="scene-diagnostics">
+                                    <span>
+                                        Voz
+                                        <strong>@ProviderLabel(scene.AudioProvider, scene.AudioModel)</strong>
+                                    </span>
+                                    <span>
+                                        Visual
+                                        <strong>@ProviderLabel(scene.VisualProvider, scene.VisualModel)</strong>
+                                    </span>
+                                    <span>
+                                        Áudio
+                                        <strong>@DurationLabel(scene.AudioDurationSeconds)</strong>
+                                    </span>
+                                    <span>
+                                        Vídeo
+                                        <strong>@DurationLabel(scene.VideoDurationSeconds)</strong>
+                                    </span>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(scene.VisualSourceUrl))
+                                {
+                                    <div class="source-attribution">
+                                        <span>Fonte:</span>
+                                        <a href="@scene.VisualSourceUrl"
+                                           target="_blank"
+                                           rel="noopener noreferrer">
+                                            @scene.VisualProvider
+                                        </a>
+                                        @if (!string.IsNullOrWhiteSpace(scene.VisualAuthorName))
+                                        {
+                                            <span>por</span>
+                                            @if (!string.IsNullOrWhiteSpace(scene.VisualAuthorUrl))
+                                            {
+                                                <a href="@scene.VisualAuthorUrl"
+                                                   target="_blank"
+                                                   rel="noopener noreferrer">
+                                                    @scene.VisualAuthorName
+                                                </a>
+                                            }
+                                            else
+                                            {
+                                                <span>@scene.VisualAuthorName</span>
+                                            }
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(scene.VisualLicenseName) &&
+                                             !string.IsNullOrWhiteSpace(scene.VisualLicenseUrl))
+                                        {
+                                            <span>·</span>
+                                            <a href="@scene.VisualLicenseUrl"
+                                               target="_blank"
+                                               rel="noopener noreferrer">
+                                                @scene.VisualLicenseName
+                                            </a>
+                                        }
+                                    </div>
+                                }
+                                <p class="narration">@scene.Narration</p>
+                                <div class="prompt-preview">
+                                    <span>Prompt visual</span>
+                                    <p>@scene.Prompt</p>
+                                </div>
+
+                                @if (!string.IsNullOrWhiteSpace(scene.AudioPath))
+                                {
+                                    <audio controls preload="none" src="/media/@scene.AudioPath">
+                                        Seu navegador não suporta áudio.
+                                    </audio>
+                                }
+
+                                @if (!string.IsNullOrWhiteSpace(scene.ErrorMessage))
+                                {
+                                    <div class="scene-error">@scene.ErrorMessage</div>
+                                }
+
+                                <div class="scene-actions">
+                                    <button class="icon-button"
+                                            title="Regenerar narração"
+                                            aria-label="Regenerar narração da cena @scene.Order"
+                                            hx-post="/scene/@scene.Id/regenerate-audio"
+                                            hx-swap="none"
+                                            hx-disabled-elt="this"
+                                            hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                                        ♪ <span>Áudio</span>
+                                    </button>
+                                    <button class="icon-button"
+                                            title="Regenerar visual"
+                                            aria-label="Regenerar visual da cena @scene.Order"
+                                            hx-post="/scene/@scene.Id/regenerate-video"
+                                            hx-swap="none"
+                                            hx-disabled-elt="this"
+                                            hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                                        ↻ <span>Visual</span>
+                                    </button>
+                                    <details>
+                                        <summary class="icon-button">✎ <span>Editar</span></summary>
+                                        <form class="scene-edit-form"
+                                              hx-put="/scene/@scene.Id"
+                                              hx-swap="none"
+                                              hx-disabled-elt="button"
+                                              hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                                            <label>
+                                                Narração
+                                                <textarea name="narration" rows="4" required>@scene.Narration</textarea>
+                                            </label>
+                                            <label>
+                                                Prompt visual
+                                                <textarea name="prompt" rows="4" required>@scene.Prompt</textarea>
+                                            </label>
+                                            <div class="form-row">
+                                                <label>
+                                                    Duração
+                                                    <input name="durationSeconds"
+                                                           type="number"
+                                                           min="1"
+                                                           max="60"
+                                                           step="0.1"
+                                                           value="@scene.DurationSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)" />
+                                                </label>
+                                                <label>
+                                                    Visual
+                                                    <select name="visualType">
+                                                        @foreach (var type in Enum.GetValues<VisualType>())
+                                                        {
+                                                            <option value="@type" selected="@(type == scene.VisualType)">@VisualLabel(type)</option>
+                                                        }
+                                                    </select>
+                                                </label>
+                                            </div>
+                                            <button class="primary-button small" type="submit">Salvar alterações</button>
+                                        </form>
+                                    </details>
+                                </div>
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    </div>
+</div>
+
+@functions {
+    private static string StatusLabel(ProjectStatus status) => status switch
+    {
+        ProjectStatus.Draft => "Rascunho",
+        ProjectStatus.Generating => "Gerando conteúdo",
+        ProjectStatus.WaitingApproval => "Pronto para revisão",
+        ProjectStatus.Rendering => "Renderizando",
+        ProjectStatus.Completed => "Concluído",
+        _ => "Erro"
+    };
+
+    private static string SceneStatusLabel(SceneStatus status) => status switch
+    {
+        SceneStatus.Pending => "Pendente",
+        SceneStatus.ScriptReady => "Roteiro pronto",
+        SceneStatus.AudioGenerating => "Gerando áudio",
+        SceneStatus.AudioReady => "Áudio pronto",
+        SceneStatus.VisualGenerating => "Gerando visual",
+        SceneStatus.VisualReady => "Pronta",
+        SceneStatus.NeedsReview => "Revisar duração",
+        SceneStatus.Approved => "Aprovada",
+        _ => "Falhou"
+    };
+
+    private static string VisualLabel(VisualType type) => type switch
+    {
+        VisualType.AiVideo => "Vídeo IA",
+        VisualType.AiImage => "Imagem IA",
+        VisualType.Diagram => "Diagrama",
+        VisualType.StockVideo => "Stock video",
+        _ => "Título"
+    };
+
+    private static string FormatDuration(double seconds)
+    {
+        var duration = TimeSpan.FromSeconds(seconds);
+        return duration.TotalMinutes >= 1
+            ? $"{(int)duration.TotalMinutes}:{duration.Seconds:00}"
+            : $"{duration.Seconds}s";
+    }
+
+    private static string ProviderLabel(string? provider, string? model) =>
+        string.IsNullOrWhiteSpace(provider)
+            ? "—"
+            : string.IsNullOrWhiteSpace(model)
+                ? provider
+                : $"{provider} / {model}";
+
+    private static string DurationLabel(double? duration) =>
+        duration is null ? "—" : $"{duration.Value:0.0}s";
+}

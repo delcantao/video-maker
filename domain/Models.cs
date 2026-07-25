@@ -1,0 +1,145 @@
+namespace VideoMaker.Domain;
+
+public sealed class VideoProject
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Title { get; set; } = "";
+    public string OriginalQuestion { get; set; } = "";
+    public ProjectStatus Status { get; set; } = ProjectStatus.Draft;
+    public int ProgressPercent { get; set; }
+    public string? FinalVideoPath { get; set; }
+    public string? LastError { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Script? Script { get; set; }
+    public List<Scene> Scenes { get; set; } = [];
+    public List<ProjectJob> Jobs { get; set; } = [];
+}
+
+public sealed class Script
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ProjectId { get; set; }
+    public string Title { get; set; } = "";
+    public string Hook { get; set; } = "";
+    public string FullText { get; set; } = "";
+    public string Conclusion { get; set; } = "";
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+    public VideoProject Project { get; set; } = null!;
+}
+
+public sealed class Scene
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ProjectId { get; set; }
+    public int Order { get; set; }
+    public string Narration { get; set; } = "";
+    public double DurationSeconds { get; set; }
+    public VisualType VisualType { get; set; } = VisualType.AiImage;
+    public string Prompt { get; set; } = "";
+    public string Caption { get; set; } = "";
+    public SceneStatus Status { get; set; } = SceneStatus.Pending;
+    public double? AudioDurationSeconds { get; set; }
+    public double? VideoDurationSeconds { get; set; }
+    public string? AlignmentFilePath { get; set; }
+    public string? ExternalJobId { get; set; }
+    public string? ErrorMessage { get; set; }
+    public int AttemptCount { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public VideoProject Project { get; set; } = null!;
+    public List<Asset> Assets { get; set; } = [];
+}
+
+public sealed class Asset
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid SceneId { get; set; }
+    public AssetType Type { get; set; }
+    public string FilePath { get; set; } = "";
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string? ExternalJobId { get; set; }
+    public double? DurationSeconds { get; set; }
+    public string? SourceMetadataJson { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Scene Scene { get; set; } = null!;
+}
+
+public sealed class ProjectJob
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ProjectId { get; set; }
+    public Guid? SceneId { get; set; }
+    public JobType Type { get; set; }
+    public JobStatus Status { get; set; } = JobStatus.Pending;
+    public int Attempts { get; set; }
+    public string? Error { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? AvailableAt { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public VideoProject Project { get; set; } = null!;
+}
+
+public enum ProjectStatus
+{
+    Draft,
+    Generating,
+    WaitingApproval,
+    Rendering,
+    Completed,
+    Error
+}
+
+public enum SceneStatus
+{
+    Pending,
+    ScriptReady,
+    AudioGenerating,
+    AudioReady,
+    VisualGenerating,
+    VisualReady,
+    NeedsReview,
+    Approved,
+    Failed
+}
+
+public enum VisualType
+{
+    AiVideo,
+    AiImage,
+    Diagram,
+    StockVideo,
+    Title
+}
+
+public enum AssetType
+{
+    Audio,
+    Image,
+    Video,
+    Subtitle
+}
+
+public enum JobType
+{
+    GenerateDraft,
+    GenerateScript,
+    GenerateScenes,
+    GenerateAudio,
+    GenerateAssets,
+    Render,
+    RegenerateScene,
+    RegenerateSceneAudio,
+    RegenerateSceneVisual
+}
+
+public enum JobStatus
+{
+    Pending,
+    Running,
+    Completed,
+    Failed
+}

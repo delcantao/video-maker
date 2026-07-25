@@ -1,0 +1,27 @@
+@model ProjectListItem
+<a class="project-card" href="/app/projects/@Model.Id">
+    <div class="project-card-top">
+        <span class="status status-@Model.Status.ToString().ToLowerInvariant()">@StatusLabel(Model.Status)</span>
+        <span class="project-date">@Model.CreatedAt.ToLocalTime().ToString("dd MMM")</span>
+    </div>
+    <h3>@Model.Title</h3>
+    <p>@Model.Question</p>
+    <div class="project-card-bottom">
+        <div class="mini-progress" aria-label="Progresso: @Model.ProgressPercent%">
+            <span style="width: @Model.ProgressPercent%"></span>
+        </div>
+        <span>@Model.SceneCount cenas</span>
+    </div>
+</a>
+
+@functions {
+    private static string StatusLabel(ProjectStatus status) => status switch
+    {
+        ProjectStatus.Draft => "Rascunho",
+        ProjectStatus.Generating => "Gerando",
+        ProjectStatus.WaitingApproval => "Em revisão",
+        ProjectStatus.Rendering => "Renderizando",
+        ProjectStatus.Completed => "Concluído",
+        _ => "Erro"
+    };
+}
