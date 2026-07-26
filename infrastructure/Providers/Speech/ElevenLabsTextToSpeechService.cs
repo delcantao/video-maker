@@ -71,8 +71,15 @@ public sealed class ElevenLabsTextToSpeechService(
                 use_speaker_boost = _options.SpeakerBoost
             }
         };
+        var voiceId =
+            request.VoiceProvider?.Equals(
+                _options.Provider,
+                StringComparison.OrdinalIgnoreCase) == true &&
+            !string.IsNullOrWhiteSpace(request.VoiceId)
+                ? request.VoiceId.Trim()
+                : _options.VoiceId;
         var endpoint =
-            $"text-to-speech/{Uri.EscapeDataString(_options.VoiceId)}/with-timestamps" +
+            $"text-to-speech/{Uri.EscapeDataString(voiceId)}/with-timestamps" +
             $"?output_format={Uri.EscapeDataString(_options.OutputFormat)}";
 
         using var response = await HttpRetry.SendAsync(

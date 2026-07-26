@@ -3,6 +3,11 @@ namespace VideoMaker.Domain;
 public sealed class VideoProject
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? CharacterId { get; set; }
+    public string? CharacterName { get; set; }
+    public string? CharacterSystemPrompt { get; set; }
+    public string? VoiceProvider { get; set; }
+    public string? VoiceId { get; set; }
     public string Title { get; set; } = "";
     public string OriginalQuestion { get; set; } = "";
     public ProjectStatus Status { get; set; } = ProjectStatus.Draft;
@@ -26,6 +31,7 @@ public sealed class VideoProject
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Character? Character { get; set; }
     public Script? Script { get; set; }
     public List<Scene> Scenes { get; set; } = [];
     public List<ProjectJob> Jobs { get; set; } = [];

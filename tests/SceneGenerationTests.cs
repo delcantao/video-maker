@@ -10,6 +10,60 @@ namespace VideoMaker.Tests;
 public sealed class SceneGenerationTests
 {
     [Fact]
+    public async Task ScriptPromptIncludesSelectedCharacterIdentity()
+    {
+        var handler = new ScriptResponseHandler();
+        using var client = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("https://api.openai.com/v1/")
+        };
+        var service = new OpenAiTextGenerationService(
+            client,
+            Options.Create(new AiProviderOptions
+            {
+                Text = new TextProviderOptions
+                {
+                    Provider = "OpenAI",
+                    Model = "test-model",
+                    ApiKey = "test-only"
+                }
+            }),
+            Options.Create(new WorkerOptions { MaxAttempts = 1 }));
+
+        await service.GenerateScriptAsync(
+            new ScriptGenerationRequest
+            {
+                OriginalQuestion = "Como funciona?",
+                CharacterSystemPrompt =
+                    "IDENTIDADE-ÚNICA: narre a partir do Brasil."
+            },
+            CancellationToken.None);
+
+        using var body = JsonDocument.Parse(handler.RequestBody!);
+        var input = body.RootElement.GetProperty("input");
+        var systemPrompt = input[0].GetProperty("content").GetString()!;
+        var userPrompt = input[1].GetProperty("content").GetString()!;
+
+        Assert.Contains("[REGRAS GERAIS DE QUALIDADE]", systemPrompt);
+        Assert.Contains("[ESTRUTURA NARRATIVA]", systemPrompt);
+        Assert.Contains(
+            "[IDENTIDADE E COMPORTAMENTO DO PERSONAGEM]",
+            systemPrompt);
+        Assert.Contains("IDENTIDADE-ÚNICA", systemPrompt);
+        Assert.Contains(
+            "[RESTRIÇÕES DE FACTUALIDADE, LINGUAGEM E FORMATO]",
+            systemPrompt);
+        Assert.Contains("[DADOS DA SOLICITAÇÃO DO USUÁRIO]", userPrompt);
+        Assert.True(
+            systemPrompt.IndexOf(
+                "[ESTRUTURA NARRATIVA]",
+                StringComparison.Ordinal) <
+            systemPrompt.IndexOf(
+                "[IDENTIDADE E COMPORTAMENTO DO PERSONAGEM]",
+                StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task OpenAiSchemaRequiresConfiguredSceneCountAndDuration()
     {
         var handler = new OpenAiResponseHandler(sceneCount: 3);
@@ -124,6 +178,47 @@ public sealed class SceneGenerationTests
                 }
             });
 
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    responseBody,
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        }
+    }
+
+    private sealed class ScriptResponseHandler : HttpMessageHandler
+    {
+        public string? RequestBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            RequestBody = await request.Content!
+                .ReadAsStringAsync(cancellationToken);
+            var outputText = JsonSerializer.Serialize(new
+            {
+                title = "Título",
+                hook = "Gancho",
+                full_narration = "Narração completa.",
+                conclusion = "Conclusão."
+            });
+            var responseBody = JsonSerializer.Serialize(new
+            {
+                output = new[]
+                {
+                    new
+                    {
+                        type = "message",
+                        content = new[]
+                        {
+                            new { type = "output_text", text = outputText }
+                        }
+                    }
+                }
+            });
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(

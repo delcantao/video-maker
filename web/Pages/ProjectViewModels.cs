@@ -16,6 +16,7 @@ public sealed record ProjectWorkspaceViewModel(
     Guid Id,
     string Title,
     string Question,
+    string CharacterName,
     ProjectStatus Status,
     int ProgressPercent,
     DateTimeOffset UpdatedAt,

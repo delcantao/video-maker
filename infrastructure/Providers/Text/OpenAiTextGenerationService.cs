@@ -19,27 +19,9 @@ public sealed class OpenAiTextGenerationService(
     private readonly TextProviderOptions _options = aiOptions.Value.Text;
     private readonly int _maxAttempts = Math.Max(1, workerOptions.Value.MaxAttempts);
 
-    private readonly string[] _scriptPrompt =
+    private readonly string[] _generalScriptRules =
     [
         "- Responda diretamente à pergunta original e mantenha o roteiro focado nela.",
-        "- Estruture o roteiro com começo, meio e fim claramente perceptíveis, mas sem escrever títulos como introdução, desenvolvimento ou conclusão.",
-
-        "- Na introdução, apresente a ideia central, uma pergunta provocativa, um conflito ou um fato relevante que desperte curiosidade.",
-        "- A introdução deve contextualizar rapidamente o assunto e deixar claro o que será explicado.",
-        "- Evite introduções genéricas como “No vídeo de hoje”, “Você já parou para pensar” ou “Neste conteúdo vamos explorar”.",
-
-        "- No desenvolvimento, construa a explicação em uma sequência lógica.",
-        "- Apresente primeiro os conceitos fundamentais e depois avance para detalhes, causas, consequências, exemplos ou comparações.",
-        "- Cada novo parágrafo deve desenvolver naturalmente a ideia anterior.",
-        "- Explique termos técnicos no momento em que aparecem, sem transformar o roteiro em um glossário.",
-        "- Use exemplos concretos quando eles ajudarem a compreender o assunto.",
-        "- Não repita a mesma informação apenas para aumentar o tamanho do roteiro.",
-
-        "- Na conclusão, responda novamente à pergunta original de forma direta e sintetize os pontos essenciais.",
-        "- A conclusão deve transmitir uma sensação real de encerramento.",
-        "- Não introduza informações importantes ou novos argumentos na conclusão.",
-        "- Evite conclusões genéricas como “E aí, gostou?”, “Agora você já sabe” ou pedidos de curtida e inscrição.",
-
         "- Explique assuntos complexos de forma clara, mas sem infantilizar.",
         "- Produza texto natural para narração, não texto com aparência de artigo.",
         "- Escreva frases confortáveis de pronunciar em voz alta.",
@@ -47,7 +29,29 @@ public sealed class OpenAiTextGenerationService(
         "- Varie o tamanho das frases para manter um ritmo natural.",
         "- Use transições naturais entre as partes do raciocínio.",
         "- Adapte profundidade, vocabulário e ritmo ao público-alvo informado.",
-        "- Respeite aproximadamente a duração e a quantidade de palavras solicitadas.",
+        "- Respeite aproximadamente a duração e a quantidade de palavras solicitadas."
+    ];
+
+    private readonly string[] _narrativeStructureRules =
+    [
+        "- Estruture o roteiro com começo, meio e fim claramente perceptíveis, mas sem escrever títulos como introdução, desenvolvimento ou conclusão.",
+        "- Na introdução, apresente a ideia central, uma pergunta provocativa, um conflito ou um fato relevante que desperte curiosidade.",
+        "- A introdução deve contextualizar rapidamente o assunto e deixar claro o que será explicado.",
+        "- Evite introduções genéricas como “No vídeo de hoje”, “Você já parou para pensar” ou “Neste conteúdo vamos explorar”.",
+        "- No desenvolvimento, construa a explicação em uma sequência lógica.",
+        "- Apresente primeiro os conceitos fundamentais e depois avance para detalhes, causas, consequências, exemplos ou comparações.",
+        "- Cada novo parágrafo deve desenvolver naturalmente a ideia anterior.",
+        "- Explique termos técnicos no momento em que aparecem, sem transformar o roteiro em um glossário.",
+        "- Use exemplos concretos quando eles ajudarem a compreender o assunto.",
+        "- Não repita a mesma informação apenas para aumentar o tamanho do roteiro.",
+        "- Na conclusão, responda novamente à pergunta original de forma direta e sintetize os pontos essenciais.",
+        "- A conclusão deve transmitir uma sensação real de encerramento.",
+        "- Não introduza informações importantes ou novos argumentos na conclusão.",
+        "- Evite conclusões genéricas como “E aí, gostou?”, “Agora você já sabe” ou pedidos de curtida e inscrição."
+    ];
+
+    private readonly string[] _factualityAndOutputRules =
+    [
         "- Não invente fatos, números, exemplos, citações ou explicações para tornar o roteiro mais interessante.",
         "- Quando não houver informação suficiente para afirmar algo, deixe a limitação clara.",
         "- Não use Markdown, títulos, tópicos, instruções visuais ou marcações de cena.",
@@ -65,6 +69,8 @@ public sealed class OpenAiTextGenerationService(
 
         var userPrompt =
             $"""
+            [DADOS DA SOLICITAÇÃO DO USUÁRIO]
+
             Pergunta original: {request.OriginalQuestion}
             Idioma do roteiro: {request.Language}
             Duração desejada: {request.DesiredDurationSeconds} segundos
@@ -84,19 +90,32 @@ public sealed class OpenAiTextGenerationService(
             títulos ou rótulos como “Introdução”, “Desenvolvimento” e “Conclusão”.
             """;
 
+        var characterPrompt = string.IsNullOrWhiteSpace(
+            request.CharacterSystemPrompt)
+            ? "Narre de forma educativa, clara, humana e consistente."
+            : request.CharacterSystemPrompt.Trim();
         var systemPrompt =
             $"""
             Você é um roteirista especializado em vídeos educativos narrados.
 
+            [REGRAS GERAIS DE QUALIDADE]
+
             Crie um roteiro no idioma solicitado pelo usuário. O roteiro deve responder
-            diretamente à pergunta original, possuir uma progressão narrativa clara e
-            funcionar naturalmente quando falado em voz alta.
+            diretamente à pergunta original e funcionar naturalmente quando falado em voz alta.
 
-            O começo deve despertar interesse e apresentar a ideia central.
-            O meio deve desenvolver a explicação de maneira lógica e progressiva.
-            O fim deve responder à pergunta e encerrar o raciocínio de forma satisfatória.
+            {string.Join('\n', _generalScriptRules)}
 
-            {string.Join('\n', _scriptPrompt)}
+            [ESTRUTURA NARRATIVA]
+
+            {string.Join('\n', _narrativeStructureRules)}
+
+            [IDENTIDADE E COMPORTAMENTO DO PERSONAGEM]
+
+            {characterPrompt}
+
+            [RESTRIÇÕES DE FACTUALIDADE, LINGUAGEM E FORMATO]
+
+            {string.Join('\n', _factualityAndOutputRules)}
             """;
 
         var output = await SendStructuredAsync<ScriptOutput>(

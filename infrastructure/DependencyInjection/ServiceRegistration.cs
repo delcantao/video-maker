@@ -50,6 +50,7 @@ public static class ServiceRegistration
         services.AddSingleton<IApiCostCalculator, GoogleVeoCostCalculator>();
         services.AddSingleton<ApiCostCalculatorResolver>();
         services.AddScoped<IVideoApiUsageTracker, VideoApiUsageTracker>();
+        services.AddScoped<ICharacterService, CharacterService>();
 
         services.AddAiProviders(configuration);
         services.AddThumbnails(configuration);

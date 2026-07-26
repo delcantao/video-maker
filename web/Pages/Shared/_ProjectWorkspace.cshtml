@@ -15,6 +15,7 @@
             </div>
             <h1>@Model.Title</h1>
             <p>@Model.Question</p>
+            <span class="narrator-chip">Narradora: @Model.CharacterName</span>
         </div>
         <div class="workspace-actions">
             <button class="secondary-button"
@@ -101,6 +102,7 @@
     </div>
 
     <section class="provider-diagnostics" aria-label="Provedores ativos">
+        <div><span>Personagem</span><strong>@Model.CharacterName</strong></div>
         <div><span>Texto</span><strong>@Model.Providers.Text</strong></div>
         <div><span>Voz</span><strong>@Model.Providers.Speech</strong></div>
         <div><span>Vídeo</span><strong>@Model.Providers.Video</strong></div>

@@ -11,6 +11,7 @@ namespace VideoMaker.Infrastructure;
 
 public sealed class ProjectPipeline(
     VideoMakerDbContext db,
+    ICharacterService characters,
     ITextGenerationService textGeneration,
     ITextToSpeechService speech,
     IImageGenerationService images,
@@ -45,6 +46,9 @@ public sealed class ProjectPipeline(
 
         project.LastError = null;
         project.UpdatedAt = DateTimeOffset.UtcNow;
+        await characters.EnsureProjectCharacterAsync(
+            project,
+            cancellationToken);
 
         switch (job.Type)
         {
@@ -268,7 +272,8 @@ public sealed class ProjectPipeline(
                 DesiredDurationSeconds =
                     _sceneGenerationOptions.DesiredProjectDurationSeconds,
                 TargetAudience = "público geral",
-                Style = "educativo, claro e direto"
+                Style = "educativo, claro e direto",
+                CharacterSystemPrompt = project.CharacterSystemPrompt
             },
             cancellationToken);
 
@@ -421,7 +426,9 @@ public sealed class ProjectPipeline(
                     Text = scene.Narration,
                     PreviousText = previousText,
                     NextText = nextText,
-                    TargetDurationSeconds = scene.DurationSeconds
+                    TargetDurationSeconds = scene.DurationSeconds,
+                    VoiceProvider = project.VoiceProvider,
+                    VoiceId = project.VoiceId
                 },
                 cancellationToken);
             var subtitlePath = storage.GetSceneFile(

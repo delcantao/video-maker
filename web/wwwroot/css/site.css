@@ -207,6 +207,58 @@ footer {
     line-height: 1.55;
 }
 
+.character-picker {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    margin: 0 3px 8px;
+    padding: 13px 10px;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+}
+
+.character-picker > div:first-child {
+    display: grid;
+    gap: 4px;
+}
+
+.character-picker label {
+    color: var(--text);
+    font-size: .82rem;
+    font-weight: 700;
+}
+
+.character-picker span,
+.character-picker a {
+    color: var(--faint);
+    font-size: .72rem;
+}
+
+.character-picker a:hover {
+    color: var(--violet-bright);
+}
+
+.character-picker-control {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.character-picker select {
+    min-width: 220px;
+    padding: 10px 36px 10px 12px;
+    border: 1px solid var(--line-bright);
+    border-radius: 10px;
+    outline: none;
+    color: var(--text);
+    background: var(--surface);
+}
+
+.character-picker select:focus {
+    border-color: var(--violet);
+}
+
 textarea::placeholder,
 input::placeholder {
     color: #626570;
@@ -358,6 +410,211 @@ input::placeholder {
 
 .text-link:hover {
     color: var(--text);
+}
+
+.character-page .section-heading {
+    align-items: center;
+}
+
+.character-page .section-heading h1 {
+    margin: 7px 0 5px;
+    font-size: clamp(2rem, 5vw, 3.2rem);
+    letter-spacing: -.05em;
+}
+
+.character-page .section-heading p {
+    margin: 0;
+    color: var(--muted);
+}
+
+.character-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.character-card,
+.character-form {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+    box-shadow: var(--shadow);
+}
+
+.character-card {
+    padding: 22px;
+}
+
+.character-card-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.character-card h2 {
+    margin: 0 0 6px;
+    font-size: 1.35rem;
+}
+
+.character-card-heading span,
+.character-card > p,
+.character-card dd {
+    color: var(--muted);
+}
+
+.character-default {
+    display: inline-block;
+    margin-right: 7px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    color: #d8ccff;
+    background: rgba(156, 124, 255, .16);
+    font-size: .65rem;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+}
+
+.character-card > p {
+    min-height: 3em;
+    margin: 20px 0;
+    line-height: 1.55;
+}
+
+.character-card dl {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin: 0;
+}
+
+.character-card dt {
+    margin-bottom: 4px;
+    color: var(--faint);
+    font-size: .68rem;
+    font-weight: 750;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+}
+
+.character-card dd {
+    margin: 0;
+    font-size: .82rem;
+}
+
+.notice-success,
+.validation-summary {
+    margin-bottom: 18px;
+    padding: 13px 15px;
+    border: 1px solid rgba(98, 211, 148, .3);
+    border-radius: 12px;
+    color: #a6ecc4;
+    background: rgba(98, 211, 148, .08);
+}
+
+.validation-summary:empty {
+    display: none;
+}
+
+.validation-summary {
+    border-color: rgba(255, 125, 141, .32);
+    color: #ffadb7;
+    background: rgba(255, 74, 93, .08);
+}
+
+.character-form {
+    padding: clamp(18px, 4vw, 32px);
+}
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+}
+
+.field {
+    display: grid;
+    align-content: start;
+    gap: 7px;
+    color: var(--muted);
+    font-size: .78rem;
+    font-weight: 650;
+}
+
+.field-wide {
+    grid-column: 1 / -1;
+}
+
+.field input,
+.field textarea,
+.field select {
+    width: 100%;
+    padding: 11px 12px;
+    resize: vertical;
+    border: 1px solid var(--line-bright);
+    border-radius: 10px;
+    outline: none;
+    color: var(--text);
+    background: #101218;
+    line-height: 1.5;
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus {
+    border-color: var(--violet);
+    box-shadow: 0 0 0 3px rgba(156, 124, 255, .09);
+}
+
+.field small {
+    color: var(--faint);
+    font-weight: 400;
+    line-height: 1.45;
+}
+
+.field [data-valmsg-for] {
+    color: var(--red);
+    font-weight: 500;
+}
+
+.character-switches,
+.character-form-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 18px;
+    margin-top: 24px;
+}
+
+.character-switches {
+    padding: 18px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+}
+
+.character-switches label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: .82rem;
+}
+
+.character-switches input {
+    accent-color: var(--violet);
+}
+
+.narrator-chip {
+    display: inline-flex;
+    width: fit-content;
+    margin-top: 9px;
+    padding: 5px 9px;
+    border: 1px solid rgba(156, 124, 255, .25);
+    border-radius: 999px;
+    color: var(--violet-bright);
+    background: rgba(156, 124, 255, .08);
+    font-size: .72rem;
+    font-weight: 650;
 }
 
 .project-grid {
@@ -1384,7 +1641,9 @@ summary::-webkit-details-marker {
     }
 
     .prompt-footer,
+    .character-picker,
     .page-heading,
+    .character-page .section-heading,
     .workspace-header {
         align-items: stretch;
         flex-direction: column;
@@ -1396,6 +1655,30 @@ summary::-webkit-details-marker {
 
     .prompt-footer .primary-button {
         width: 100%;
+    }
+
+    .character-picker {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .character-picker-control {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .character-picker select {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .character-grid,
+    .form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .field-wide {
+        grid-column: auto;
     }
 
     .project-grid,
@@ -1444,5 +1727,20 @@ summary::-webkit-details-marker {
     footer {
         gap: 7px;
         flex-direction: column;
+    }
+}
+
+@media (max-width: 480px) {
+    .brand > span:last-child {
+        display: none;
+    }
+
+    .topbar nav {
+        gap: 2px;
+    }
+
+    .topbar nav a {
+        padding: 8px 7px;
+        font-size: .72rem;
     }
 }

@@ -21,6 +21,7 @@ public sealed class ScriptGenerationRequest
     public string TargetAudience { get; set; } = "público geral";
     public string Style { get; set; } = "educativo, claro e direto";
     public string? Notes { get; set; }
+    public string? CharacterSystemPrompt { get; set; }
 }
 
 public sealed class GeneratedScript
@@ -97,6 +98,8 @@ public sealed class SpeechGenerationRequest
     public string? PreviousText { get; set; }
     public string? NextText { get; set; }
     public double TargetDurationSeconds { get; set; }
+    public string? VoiceProvider { get; set; }
+    public string? VoiceId { get; set; }
 }
 
 public sealed class SpeechGenerationResult

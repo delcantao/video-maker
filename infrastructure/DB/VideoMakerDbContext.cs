@@ -6,6 +6,7 @@ namespace VideoMaker.Infrastructure.DB;
 public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> options)
     : DbContext(options)
 {
+    public DbSet<Character> Characters => Set<Character>();
     public DbSet<VideoProject> Projects => Set<VideoProject>();
     public DbSet<Script> Scripts => Set<Script>();
     public DbSet<Scene> Scenes => Set<Scene>();
@@ -17,10 +18,37 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<Character>(entity =>
+        {
+            entity.ToTable("Characters");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(120);
+            entity.Property(x => x.Description).HasMaxLength(2_000);
+            entity.Property(x => x.SystemPrompt).HasColumnType("text");
+            entity.Property(x => x.Country).HasMaxLength(100);
+            entity.Property(x => x.State).HasMaxLength(100);
+            entity.Property(x => x.City).HasMaxLength(100);
+            entity.Property(x => x.Neighborhood).HasMaxLength(120);
+            entity.Property(x => x.LanguageVariant).HasMaxLength(20);
+            entity.Property(x => x.CulturalPerspective).HasMaxLength(2_000);
+            entity.Property(x => x.Tone).HasMaxLength(500);
+            entity.Property(x => x.RegionalismIntensity).HasMaxLength(80);
+            entity.Property(x => x.VoiceProvider).HasMaxLength(80);
+            entity.Property(x => x.VoiceId).HasMaxLength(200);
+            entity.HasIndex(x => x.Name);
+            entity.HasIndex(x => x.IsDefault)
+                .IsUnique()
+                .HasFilter("\"IsDefault\" = TRUE");
+        });
+
         modelBuilder.Entity<VideoProject>(entity =>
         {
             entity.ToTable("Projects");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.CharacterName).HasMaxLength(120);
+            entity.Property(x => x.CharacterSystemPrompt).HasColumnType("text");
+            entity.Property(x => x.VoiceProvider).HasMaxLength(80);
+            entity.Property(x => x.VoiceId).HasMaxLength(200);
             entity.Property(x => x.Title).HasMaxLength(160);
             entity.Property(x => x.OriginalQuestion).HasMaxLength(8_000);
             entity.Property(x => x.ThumbnailPath).HasMaxLength(500);
@@ -38,6 +66,10 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
             entity.Property(x => x.YouTubeUploadWarning).HasMaxLength(1_000);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
             entity.HasIndex(x => x.CreatedAt);
+            entity.HasOne(x => x.Character)
+                .WithMany(x => x.Projects)
+                .HasForeignKey(x => x.CharacterId)
+                .OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(x => x.Script)
                 .WithOne(x => x.Project)
                 .HasForeignKey<Script>(x => x.ProjectId)

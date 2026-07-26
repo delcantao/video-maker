@@ -1,0 +1,78 @@
+@page "/app/characters"
+@model VideoMaker.Web.Pages.Characters.IndexModel
+@{
+    ViewData["Title"] = "Personagens";
+}
+
+<section class="page-shell character-page">
+    <div class="section-heading">
+        <div>
+            <span class="eyebrow">IDENTIDADE DA NARRAÇÃO</span>
+            <h1>Personagens</h1>
+            <p>Gerencie o ponto de vista, o tom e a voz usados nos roteiros.</p>
+        </div>
+        <a class="primary-button" href="/app/characters/edit">Novo personagem</a>
+    </div>
+
+    @if (TempData["CharacterMessage"] is string message)
+    {
+        <div class="notice-success" role="status">@message</div>
+    }
+
+    <div class="character-grid">
+        @foreach (var character in Model.Characters)
+        {
+            <article class="character-card">
+                <div class="character-card-heading">
+                    <div>
+                        <h2>@character.Name</h2>
+                        <span>
+                            @if (character.IsDefault)
+                            {
+                                <strong class="character-default">Padrão</strong>
+                            }
+                            @(character.IsActive ? "Ativo" : "Inativo")
+                        </span>
+                    </div>
+                    <a class="secondary-button"
+                       href="/app/characters/edit/@character.Id">
+                        Editar
+                    </a>
+                </div>
+                <p>@character.Description</p>
+                <dl>
+                    <div>
+                        <dt>Origem</dt>
+                        <dd>@Location(character)</dd>
+                    </div>
+                    <div>
+                        <dt>Idioma</dt>
+                        <dd>@character.LanguageVariant</dd>
+                    </div>
+                    <div>
+                        <dt>Tom</dt>
+                        <dd>@character.Tone</dd>
+                    </div>
+                    <div>
+                        <dt>Voz</dt>
+                        <dd>@character.VoiceProvider</dd>
+                    </div>
+                </dl>
+            </article>
+        }
+    </div>
+</section>
+
+@functions {
+    private static string Location(VideoMaker.Domain.Character character)
+    {
+        var parts = new[]
+        {
+            character.Neighborhood,
+            character.City,
+            character.State,
+            character.Country
+        }.Where(value => !string.IsNullOrWhiteSpace(value));
+        return string.Join(", ", parts);
+    }
+}

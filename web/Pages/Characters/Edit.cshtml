@@ -1,0 +1,133 @@
+@page "/app/characters/edit/{id:guid?}"
+@model VideoMaker.Web.Pages.Characters.EditModel
+@{
+    ViewData["Title"] = Model.IsExisting ? "Editar personagem" : "Novo personagem";
+}
+
+<section class="page-shell character-page">
+    <div class="section-heading">
+        <div>
+            <span class="eyebrow">PERSONAGEM NARRADOR</span>
+            <h1>@ViewData["Title"]</h1>
+            <p>Defina a identidade que será combinada com as regras globais do roteiro.</p>
+        </div>
+        <a class="secondary-button" href="/app/characters">Voltar</a>
+    </div>
+
+    <form method="post" class="character-form">
+        <div asp-validation-summary="ModelOnly"
+             class="validation-summary"
+             role="alert"></div>
+
+        <div class="form-grid">
+            <label class="field field-wide">
+                <span>Nome</span>
+                <input asp-for="Input.Name" maxlength="120" />
+                <span asp-validation-for="Input.Name"></span>
+            </label>
+
+            <label class="field field-wide">
+                <span>Descrição</span>
+                <textarea asp-for="Input.Description"
+                          maxlength="2000"
+                          rows="3"></textarea>
+            </label>
+
+            <label class="field">
+                <span>País</span>
+                <input asp-for="Input.Country" maxlength="100" />
+            </label>
+            <label class="field">
+                <span>Estado</span>
+                <input asp-for="Input.State" maxlength="100" />
+            </label>
+            <label class="field">
+                <span>Cidade</span>
+                <input asp-for="Input.City" maxlength="100" />
+            </label>
+            <label class="field">
+                <span>Bairro</span>
+                <input asp-for="Input.Neighborhood" maxlength="120" />
+            </label>
+            <label class="field">
+                <span>Variante de idioma</span>
+                <input asp-for="Input.LanguageVariant" maxlength="20" />
+            </label>
+            <label class="field">
+                <span>Intensidade regional</span>
+                <input asp-for="Input.RegionalismIntensity" maxlength="80" />
+            </label>
+
+            <label class="field field-wide">
+                <span>Perspectiva cultural</span>
+                <textarea asp-for="Input.CulturalPerspective"
+                          maxlength="2000"
+                          rows="3"></textarea>
+            </label>
+
+            <label class="field field-wide">
+                <span>Tom</span>
+                <input asp-for="Input.Tone" maxlength="500" />
+            </label>
+
+            <label class="field field-wide">
+                <span>Prompt de identidade</span>
+                <textarea asp-for="Input.SystemPrompt"
+                          rows="18"
+                          spellcheck="true"></textarea>
+                <small>Não inclua aqui regras de JSON ou estrutura narrativa: elas continuam globais.</small>
+                <span asp-validation-for="Input.SystemPrompt"></span>
+            </label>
+
+            <label class="field">
+                <span>Provedor de voz</span>
+                <select asp-for="Input.VoiceProvider">
+                    <option value="@Model.ConfiguredVoiceProvider">
+                        @Model.ConfiguredVoiceProvider
+                    </option>
+                </select>
+            </label>
+            <label class="field">
+                <span>Voz</span>
+                <select asp-for="Input.VoiceId">
+                    <option value="@Model.ConfiguredVoiceId">
+                        Voz atual configurada
+                    </option>
+                </select>
+                <small>Novas vozes poderão ser adicionadas sem alterar o fluxo de áudio.</small>
+            </label>
+        </div>
+
+        <div class="character-switches">
+            <label>
+                <input asp-for="Input.IsActive"
+                       disabled="@Model.IsCurrentDefault" />
+                <span>Personagem ativo</span>
+            </label>
+            @if (Model.IsCurrentDefault)
+            {
+                <input type="hidden" asp-for="Input.IsActive" value="true" />
+            }
+            <label>
+                <input asp-for="Input.IsDefault" />
+                <span>Usar como personagem padrão</span>
+            </label>
+        </div>
+
+        <div class="character-form-actions">
+            <button class="primary-button" type="submit">Salvar personagem</button>
+            @if (Model.IsExisting)
+            {
+                <button class="danger-button"
+                        type="submit"
+                        asp-page-handler="Delete"
+                        asp-route-id="@Model.CharacterId"
+                        disabled="@Model.IsCurrentDefault"
+                        title="@(Model.IsCurrentDefault ? "Defina outro personagem como padrão antes de excluir." : null)"
+                        onclick="return confirm('Tem certeza que deseja excluir este personagem? Os projetos existentes manterão o snapshot usado.');">
+                    Excluir
+                </button>
+            }
+        </div>
+    </form>
+</section>

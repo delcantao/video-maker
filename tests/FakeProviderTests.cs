@@ -105,11 +105,22 @@ public sealed class FakeProviderTests
             OriginalQuestion = "Por que o céu parece azul?",
             Title = "Céu azul"
         };
+        db.Characters.Add(new Character
+        {
+            Id = DefaultCharacters.InaeId,
+            Name = "Inaê",
+            Description = "Narradora de teste.",
+            SystemPrompt = "Narre a partir de uma perspectiva brasileira.",
+            VoiceProvider = "Fake",
+            IsDefault = true,
+            IsActive = true
+        });
         db.Projects.Add(project);
         await db.SaveChangesAsync(CancellationToken.None);
 
         var pipeline = new ProjectPipeline(
             db,
+            new CharacterService(db, environment.AiOptions),
             new FakeTextGenerationService(environment.AiOptions),
             new FakeTextToSpeechService(environment.Storage, environment.AiOptions),
             new FakeImageGenerationService(environment.Storage, environment.AiOptions),

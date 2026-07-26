@@ -25,6 +25,24 @@
                   maxlength="8000"
                   autofocus
                   placeholder="Ex.: Por que o céu é azul?&#10;Como os satélites da Starlink se comunicam?"></textarea>
+        <div class="character-picker">
+            <div>
+                <label for="characterId">Personagem narrador</label>
+                <span>A identidade e a voz serão preservadas neste projeto.</span>
+            </div>
+            <div class="character-picker-control">
+                <select id="characterId" name="characterId">
+                    @foreach (var character in Model.ActiveCharacters)
+                    {
+                        <option value="@character.Id"
+                                selected="@(character.Id == Model.SelectedCharacterId)">
+                            @character.Name@(character.IsDefault ? " · padrão" : "")
+                        </option>
+                    }
+                </select>
+                <a href="/app/characters">Gerenciar</a>
+            </div>
+        </div>
         <div class="prompt-footer">
             <div class="pipeline-hint" aria-label="Etapas automáticas">
                 <span>Roteiro</span><i></i><span>Cenas</span><i></i><span>Mídia</span>

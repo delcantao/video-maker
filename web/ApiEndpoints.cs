@@ -102,6 +102,7 @@ public static class ApiEndpoints
         HttpRequest request,
         HttpResponse response,
         VideoMakerDbContext db,
+        ICharacterService characters,
         CancellationToken cancellationToken)
     {
         var input = await ReadCreateRequestAsync(request, cancellationToken);
@@ -128,9 +129,13 @@ public static class ApiEndpoints
                 ? CreateTitle(question)
                 : input.Title.Trim()[..Math.Min(input.Title.Trim().Length, 160)],
             OriginalQuestion = question,
+            CharacterId = input.CharacterId,
             Status = ProjectStatus.Generating,
             ProgressPercent = 2
         };
+        await characters.EnsureProjectCharacterAsync(
+            project,
+            cancellationToken);
         project.Jobs.Add(new ProjectJob
         {
             ProjectId = project.Id,
@@ -157,6 +162,8 @@ public static class ApiEndpoints
             project.Id,
             project.Title,
             project.OriginalQuestion,
+            project.CharacterId,
+            project.CharacterName,
             Status = project.Status.ToString(),
             project.ProgressPercent,
             project.CreatedAt
@@ -616,9 +623,15 @@ public static class ApiEndpoints
         if (request.HasFormContentType)
         {
             var form = await request.ReadFormAsync(cancellationToken);
+            var characterId = Guid.TryParse(
+                form["characterId"],
+                out var parsedCharacterId)
+                ? parsedCharacterId
+                : (Guid?)null;
             return new CreateProjectRequest(
                 form["question"].ToString(),
-                form["title"].ToString());
+                form["title"].ToString(),
+                characterId);
         }
 
         return await JsonSerializer.DeserializeAsync<CreateProjectRequest>(
@@ -703,7 +716,10 @@ public static class ApiEndpoints
         }
     }
 
-    private sealed record CreateProjectRequest(string Question, string? Title);
+    private sealed record CreateProjectRequest(
+        string Question,
+        string? Title,
+        Guid? CharacterId);
 
     private sealed record UpdateSceneRequest(
         string? Narration,

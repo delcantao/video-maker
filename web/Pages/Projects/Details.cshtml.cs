@@ -126,6 +126,7 @@ public sealed class DetailsModel(
             project.Id,
             project.Title,
             project.OriginalQuestion,
+            project.CharacterName ?? "Personagem padrão",
             project.Status,
             project.ProgressPercent,
             project.UpdatedAt,
