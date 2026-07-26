@@ -5,13 +5,15 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
+using VideoMaker.Infrastructure.Costs;
 
 namespace VideoMaker.Infrastructure;
 
 public sealed class OpenAiTextGenerationService(
     HttpClient httpClient,
     IOptions<AiProviderOptions> aiOptions,
-    IOptions<WorkerOptions> workerOptions) : ITextGenerationService
+    IOptions<WorkerOptions> workerOptions,
+    IVideoApiUsageTracker? usageTracker = null) : ITextGenerationService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly TextProviderOptions _options = aiOptions.Value.Text;
@@ -19,16 +21,37 @@ public sealed class OpenAiTextGenerationService(
 
     private readonly string[] _scriptPrompt =
     [
+        "- Responda diretamente à pergunta original e mantenha o roteiro focado nela.",
+        "- Estruture o roteiro com começo, meio e fim claramente perceptíveis, mas sem escrever títulos como introdução, desenvolvimento ou conclusão.",
+
+        "- Na introdução, apresente a ideia central, uma pergunta provocativa, um conflito ou um fato relevante que desperte curiosidade.",
+        "- A introdução deve contextualizar rapidamente o assunto e deixar claro o que será explicado.",
+        "- Evite introduções genéricas como “No vídeo de hoje”, “Você já parou para pensar” ou “Neste conteúdo vamos explorar”.",
+
+        "- No desenvolvimento, construa a explicação em uma sequência lógica.",
+        "- Apresente primeiro os conceitos fundamentais e depois avance para detalhes, causas, consequências, exemplos ou comparações.",
+        "- Cada novo parágrafo deve desenvolver naturalmente a ideia anterior.",
+        "- Explique termos técnicos no momento em que aparecem, sem transformar o roteiro em um glossário.",
+        "- Use exemplos concretos quando eles ajudarem a compreender o assunto.",
+        "- Não repita a mesma informação apenas para aumentar o tamanho do roteiro.",
+
+        "- Na conclusão, responda novamente à pergunta original de forma direta e sintetize os pontos essenciais.",
+        "- A conclusão deve transmitir uma sensação real de encerramento.",
+        "- Não introduza informações importantes ou novos argumentos na conclusão.",
+        "- Evite conclusões genéricas como “E aí, gostou?”, “Agora você já sabe” ou pedidos de curtida e inscrição.",
+
         "- Explique assuntos complexos de forma clara, mas sem infantilizar.",
         "- Produza texto natural para narração, não texto com aparência de artigo.",
-        "- Evite introduções genéricas como “No vídeo de hoje”.",
-        "- Comece com uma pergunta, fato surpreendente ou conflito relevante.",
-        "- Cada frase deve ser confortável de falar em voz alta.",
-        "- Não use frases excessivamente longas.",
-        "- Divida o conteúdo em cenas visualmente representáveis.",
-        "- Não invente fatos para deixar o roteiro mais interessante.",
-        "- Adapte profundidade, vocabulário e ritmo ao público informado.",
-        "- Retorne estrutura consistente em JSON quando solicitado.",
+        "- Escreva frases confortáveis de pronunciar em voz alta.",
+        "- Evite frases excessivamente longas, listas extensas e excesso de orações subordinadas.",
+        "- Varie o tamanho das frases para manter um ritmo natural.",
+        "- Use transições naturais entre as partes do raciocínio.",
+        "- Adapte profundidade, vocabulário e ritmo ao público-alvo informado.",
+        "- Respeite aproximadamente a duração e a quantidade de palavras solicitadas.",
+        "- Não invente fatos, números, exemplos, citações ou explicações para tornar o roteiro mais interessante.",
+        "- Quando não houver informação suficiente para afirmar algo, deixe a limitação clara.",
+        "- Não use Markdown, títulos, tópicos, instruções visuais ou marcações de cena.",
+        "- Retorne somente o conteúdo solicitado, seguindo exatamente o formato JSON definido pela aplicação."
     ];
 
     public async Task<GeneratedScript> GenerateScriptAsync(
@@ -39,25 +62,51 @@ public sealed class OpenAiTextGenerationService(
             (int)Math.Round(request.DesiredDurationSeconds / 60d * 145),
             80,
             1_200);
+
         var userPrompt =
-            $"Pergunta original: {request.OriginalQuestion}\n" +
-            $"Idioma: {request.Language}\n" +
-            $"Duração desejada: {request.DesiredDurationSeconds} segundos, aproximadamente {desiredWords} palavras\n" +
-            $"Público-alvo: {request.TargetAudience}\n" +
-            $"Estilo: {request.Style}\n" +
-            $"Observações: {request.Notes ?? "nenhuma"}";
+            $"""
+            Pergunta original: {request.OriginalQuestion}
+            Idioma do roteiro: {request.Language}
+            Duração desejada: {request.DesiredDurationSeconds} segundos
+            Quantidade aproximada: {desiredWords} palavras
+            Público-alvo: {request.TargetAudience}
+            Estilo de comunicação: {request.Style}
+            Observações adicionais: {request.Notes ?? "nenhuma"}
+
+            Produza um roteiro completo que responda à pergunta original.
+
+            Distribuição narrativa aproximada:
+            - Introdução: 10% a 15% do roteiro.
+            - Desenvolvimento: 70% a 80% do roteiro.
+            - Conclusão: 10% a 15% do roteiro.
+
+            A estrutura deve ser perceptível pela progressão da narrativa, sem adicionar
+            títulos ou rótulos como “Introdução”, “Desenvolvimento” e “Conclusão”.
+            """;
+
         var systemPrompt =
-            "Crie um roteiro educativo em português do Brasil que responda diretamente à pergunta. " +
-            "Evite introduções genéricas e fatos não sustentados. Explique termos técnicos de forma natural. " +
-            "O texto deve funcionar como narração, sem Markdown, sem instruções visuais e sem marcações de cena. " +
-            string.Join('\n', _scriptPrompt) +
-            "O hook deve começar pela resposta ou pela ideia central. A conclusão deve sintetizar a explicação.";
+            $"""
+            Você é um roteirista especializado em vídeos educativos narrados.
+
+            Crie um roteiro no idioma solicitado pelo usuário. O roteiro deve responder
+            diretamente à pergunta original, possuir uma progressão narrativa clara e
+            funcionar naturalmente quando falado em voz alta.
+
+            O começo deve despertar interesse e apresentar a ideia central.
+            O meio deve desenvolver a explicação de maneira lógica e progressiva.
+            O fim deve responder à pergunta e encerrar o raciocínio de forma satisfatória.
+
+            {string.Join('\n', _scriptPrompt)}
+            """;
 
         var output = await SendStructuredAsync<ScriptOutput>(
             "generated_script",
             CreateScriptSchema(),
             systemPrompt,
             userPrompt,
+            request.ProjectId,
+            request.Attempt,
+            ApiOperations.GenerateScript,
             cancellationToken);
 
         return new GeneratedScript
@@ -98,6 +147,9 @@ public sealed class OpenAiTextGenerationService(
             CreateScenesSchema(request),
             systemPrompt,
             userPrompt,
+            request.ProjectId,
+            request.Attempt,
+            ApiOperations.GenerateScenes,
             cancellationToken);
 
         if (output.Scenes.Count != request.TargetSceneCount)
@@ -135,6 +187,9 @@ public sealed class OpenAiTextGenerationService(
         object schema,
         string systemPrompt,
         string userPrompt,
+        Guid projectId,
+        int attempt,
+        string operation,
         CancellationToken cancellationToken)
     {
         var body = new
@@ -158,41 +213,164 @@ public sealed class OpenAiTextGenerationService(
             }
         };
 
-        using var response = await HttpRetry.SendAsync(
-            httpClient,
-            () =>
-            {
-                var message = new HttpRequestMessage(HttpMethod.Post, "responses");
-                message.Headers.Authorization =
-                    new AuthenticationHeaderValue("Bearer", _options.ApiKey);
-                message.Content = JsonContent.Create(body, options: JsonOptions);
-                return message;
-            },
-            _maxAttempts,
+        var usageId = await StartUsageAsync(
+            projectId,
+            operation,
+            attempt,
+            cancellationToken);
+        using var response = await SendResponseAsync(
+            body,
+            usageId,
             cancellationToken);
 
         if (!response.IsSuccessStatusCode)
         {
-            throw CreateError(response.StatusCode);
+            var exception = CreateError(response.StatusCode);
+            await FailUsageAsync(
+                usageId,
+                exception,
+                ProviderUsageCapture.RequestOnly(response));
+            throw exception;
         }
 
-        await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(
-            responseStream,
-            cancellationToken: cancellationToken);
-        var outputText = ExtractOutputText(document.RootElement);
+        ApiUsageCompletion? capturedUsage = null;
         try
         {
-            return JsonSerializer.Deserialize<T>(outputText, JsonOptions)
+            await using var responseStream =
+                await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var document = await JsonDocument.ParseAsync(
+                responseStream,
+                cancellationToken: cancellationToken);
+            capturedUsage = ProviderUsageCapture.OpenAi(
+                document.RootElement,
+                response);
+            var outputText = ExtractOutputText(document.RootElement);
+            var result = JsonSerializer.Deserialize<T>(outputText, JsonOptions)
                 ?? throw new JsonException("Resposta estruturada vazia.");
+            await CompleteUsageAsync(
+                usageId,
+                capturedUsage,
+                cancellationToken);
+            return result;
         }
         catch (JsonException exception)
         {
-            throw new ProviderException(
+            var providerException = new ProviderException(
                 "A OpenAI retornou uma resposta estruturada inválida.",
                 innerException: exception);
+            await FailUsageAsync(
+                usageId,
+                providerException,
+                capturedUsage);
+            throw providerException;
+        }
+        catch (ProviderException exception)
+        {
+            await FailUsageAsync(usageId, exception, capturedUsage);
+            throw;
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            await CancelUsageAsync(usageId);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await FailUsageAsync(usageId, exception, capturedUsage);
+            throw;
         }
     }
+
+    private async Task<HttpResponseMessage> SendResponseAsync(
+        object body,
+        Guid usageId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await HttpRetry.SendAsync(
+                httpClient,
+                () =>
+                {
+                    var message = new HttpRequestMessage(
+                        HttpMethod.Post,
+                        "responses");
+                    message.Headers.Authorization =
+                        new AuthenticationHeaderValue("Bearer", _options.ApiKey);
+                    message.Content = JsonContent.Create(
+                        body,
+                        options: JsonOptions);
+                    return message;
+                },
+                _maxAttempts,
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            await CancelUsageAsync(usageId);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await FailUsageAsync(usageId, exception, null);
+            throw;
+        }
+    }
+
+    private async Task<Guid> StartUsageAsync(
+        Guid projectId,
+        string operation,
+        int attempt,
+        CancellationToken cancellationToken)
+    {
+        if (usageTracker is null || projectId == Guid.Empty)
+        {
+            return Guid.Empty;
+        }
+
+        return await usageTracker.StartAsync(
+            new ApiUsageStart(
+                projectId,
+                null,
+                ApiProviders.OpenAi,
+                operation,
+                _options.Model,
+                attempt),
+            cancellationToken);
+    }
+
+    private Task CompleteUsageAsync(
+        Guid usageId,
+        ApiUsageCompletion completion,
+        CancellationToken cancellationToken) =>
+        usageTracker is null || usageId == Guid.Empty
+            ? Task.CompletedTask
+            : usageTracker.CompleteAsync(
+                usageId,
+                completion,
+                cancellationToken);
+
+    private Task FailUsageAsync(
+        Guid usageId,
+        Exception exception,
+        ApiUsageCompletion? completion) =>
+        usageTracker is null || usageId == Guid.Empty
+            ? Task.CompletedTask
+            : usageTracker.FailAsync(
+                usageId,
+                exception.GetType().Name,
+                exception is ProviderException providerException
+                    ? providerException.UserMessage
+                    : "Falha ao processar a resposta da OpenAI.",
+                completion,
+                CancellationToken.None);
+
+    private Task CancelUsageAsync(Guid usageId) =>
+        usageTracker is null || usageId == Guid.Empty
+            ? Task.CompletedTask
+            : usageTracker.CancelAsync(usageId, CancellationToken.None);
 
     private static string ExtractOutputText(JsonElement root)
     {

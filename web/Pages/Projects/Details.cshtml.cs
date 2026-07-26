@@ -13,7 +13,8 @@ namespace VideoMaker.Web.Pages.Projects;
 public sealed class DetailsModel(
     VideoMakerDbContext db,
     ProviderDiagnostics providerDiagnostics,
-    IYouTubeService youTube) : PageModel
+    IYouTubeService youTube,
+    IVideoApiUsageTracker usageTracker) : PageModel
 {
     private static readonly JsonSerializerOptions SourceJsonOptions = new()
     {
@@ -117,6 +118,9 @@ public sealed class DetailsModel(
             !string.IsNullOrWhiteSpace(project.FinalVideoPath) &&
             (string.IsNullOrWhiteSpace(project.YouTubeVideoId) ||
              !project.YouTubeThumbnailUploaded);
+        var costs = await usageTracker.GetVideoSummaryAsync(
+            project.Id,
+            cancellationToken);
 
         return new ProjectWorkspaceViewModel(
             project.Id,
@@ -143,6 +147,7 @@ public sealed class DetailsModel(
             canUploadToYouTube,
             project.Script?.FullText,
             providerDiagnostics,
+            costs,
             scenes,
             isBusy,
             canRender,

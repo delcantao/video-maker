@@ -25,6 +25,7 @@ public static class ApiEndpoints
         endpoints.MapPost("/projects", CreateProjectAsync);
         endpoints.MapGet("/projects", GetProjectsAsync);
         endpoints.MapGet("/projects/{id:guid}", GetProjectAsync);
+        endpoints.MapGet("/api/videos/{id:guid}/costs", GetVideoCostsAsync);
 
         endpoints.MapPost("/projects/{id:guid}/generate-script",
             (Guid id, VideoMakerDbContext db, CancellationToken token) =>
@@ -76,6 +77,25 @@ public static class ApiEndpoints
         endpoints.MapPut("/scene/{id:guid}", UpdateSceneAsync);
         endpoints.MapYouTubeOAuth();
         return endpoints;
+    }
+
+    private static async Task<IResult> GetVideoCostsAsync(
+        Guid id,
+        VideoMakerDbContext db,
+        IVideoApiUsageTracker usageTracker,
+        CancellationToken cancellationToken)
+    {
+        if (!await db.Projects
+                .AsNoTracking()
+                .AnyAsync(project => project.Id == id, cancellationToken))
+        {
+            return Results.NotFound();
+        }
+
+        var summary = await usageTracker.GetVideoSummaryAsync(
+            id,
+            cancellationToken);
+        return Results.Ok(summary);
     }
 
     private static async Task<IResult> CreateProjectAsync(
@@ -570,12 +590,17 @@ public static class ApiEndpoints
         db.Assets.RemoveRange(distinctInvalidAssets);
         DeleteAssetFiles(distinctInvalidAssets, storage);
         scene.Assets.RemoveAll(x => distinctInvalidAssets.Contains(x));
-        scene.ErrorMessage = null;
-        scene.Status = !scene.Assets.Any(x => x.Type == AssetType.Audio)
-            ? SceneStatus.ScriptReady
-            : !scene.Assets.Any(x => x.Type is AssetType.Image or AssetType.Video)
-                ? SceneStatus.AudioReady
-                : SceneStatus.VisualReady;
+        scene.Status = RenderReadiness.NeedsDurationReview(scene)
+            ? SceneStatus.NeedsReview
+            : !scene.Assets.Any(x => x.Type == AssetType.Audio)
+                ? SceneStatus.ScriptReady
+                : !scene.Assets.Any(
+                    x => x.Type is AssetType.Image or AssetType.Video)
+                    ? SceneStatus.AudioReady
+                    : SceneStatus.VisualReady;
+        scene.ErrorMessage = scene.Status == SceneStatus.NeedsReview
+            ? RenderReadiness.DurationReviewMessage(scene)
+            : null;
         var project = await db.Projects.SingleAsync(x => x.Id == scene.ProjectId, cancellationToken);
         project.Status = ProjectStatus.WaitingApproval;
         project.FinalVideoPath = null;

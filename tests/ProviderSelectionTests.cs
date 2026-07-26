@@ -101,6 +101,25 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
+    public void RegistersViduQ2WithoutRequiringGoogleCredentials()
+    {
+        using var services = BuildServices(new Dictionary<string, string?>
+        {
+            ["AiProviders:Text:Provider"] = "Fake",
+            ["AiProviders:Speech:Provider"] = "Fake",
+            ["AiProviders:Video:Provider"] = "ViduQ2",
+            ["AiProviders:Video:Model"] = "viduq2",
+            ["AiProviders:Video:ImageToVideoModel"] = "viduq2-turbo",
+            ["AiProviders:Video:ApiKey"] = "test-only",
+            ["AiProviders:Image:Provider"] = "Fake"
+        });
+
+        using var scope = services.CreateScope();
+        Assert.IsType<ViduQ2VideoGenerationService>(
+            scope.ServiceProvider.GetRequiredService<IVideoGenerationService>());
+    }
+
+    [Fact]
     public void RegistersThumbnailTextProviderIndependentlyFromMainTextProvider()
     {
         using var services = BuildServices(
@@ -146,6 +165,28 @@ public sealed class ProviderSelectionTests
 
         Assert.Equal("A chave da OpenAI não foi configurada.", error.Message);
         Assert.DoesNotContain("test-only", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RejectsMissingViduKeyOnlyWhenViduIsActive()
+    {
+        var options = new AiProviderOptions
+        {
+            Video = new VideoProviderOptions
+            {
+                Provider = "ViduQ2",
+                Model = "viduq2",
+                ImageToVideoModel = "viduq2-turbo",
+                ApiKey = ""
+            }
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => ServiceRegistration.ValidateActiveProviders(options));
+
+        Assert.Equal(
+            "A chave da API do Vidu não foi configurada.",
+            error.Message);
     }
 
     [Fact]

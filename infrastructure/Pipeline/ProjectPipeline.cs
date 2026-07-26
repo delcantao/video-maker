@@ -52,11 +52,12 @@ public sealed class ProjectPipeline(
                 project.Status = ProjectStatus.Generating;
                 project.ProgressPercent = 5;
                 await db.SaveChangesAsync(cancellationToken);
-                await GenerateScriptAsync(project, cancellationToken);
-                await GenerateScenesAsync(project, cancellationToken);
+                await GenerateScriptAsync(project, job.Attempts, cancellationToken);
+                await GenerateScenesAsync(project, job.Attempts, cancellationToken);
                 await GenerateThumbnailAsync(
                     project,
                     ThumbnailFormat.YouTube,
+                    job.Attempts,
                     cancellationToken);
                 await GenerateAudioAsync(project, missingOnly: false, cancellationToken);
                 await GenerateAssetsAsync(project, missingOnly: false, cancellationToken);
@@ -64,15 +65,16 @@ public sealed class ProjectPipeline(
                 project.ProgressPercent = 90;
                 break;
             case JobType.GenerateScript:
-                await GenerateScriptAsync(project, cancellationToken);
+                await GenerateScriptAsync(project, job.Attempts, cancellationToken);
                 await GenerateThumbnailAsync(
                     project,
                     ThumbnailFormat.YouTube,
+                    job.Attempts,
                     cancellationToken);
                 project.Status = ProjectStatus.Draft;
                 break;
             case JobType.GenerateScenes:
-                await GenerateScenesAsync(project, cancellationToken);
+                await GenerateScenesAsync(project, job.Attempts, cancellationToken);
                 project.Status = ProjectStatus.Draft;
                 break;
             case JobType.GenerateAudio:
@@ -88,6 +90,7 @@ public sealed class ProjectPipeline(
                 await GenerateThumbnailAsync(
                     project,
                     ThumbnailFormat.YouTube,
+                    job.Attempts,
                     cancellationToken);
                 project.Status = project.FinalVideoPath is not null
                     ? ProjectStatus.Completed
@@ -99,6 +102,7 @@ public sealed class ProjectPipeline(
                 await GenerateThumbnailAsync(
                     project,
                     ThumbnailFormat.Instagram,
+                    job.Attempts,
                     cancellationToken);
                 project.Status = project.FinalVideoPath is not null
                     ? ProjectStatus.Completed
@@ -146,6 +150,7 @@ public sealed class ProjectPipeline(
     private async Task GenerateThumbnailAsync(
         VideoProject project,
         ThumbnailFormat format,
+        int attempt,
         CancellationToken cancellationToken)
     {
         if (!_thumbnailOptions.Enabled)
@@ -163,6 +168,7 @@ public sealed class ProjectPipeline(
             new ThumbnailGenerationRequest
             {
                 ProjectId = project.Id,
+                Attempt = Math.Max(1, attempt),
                 Format = format,
                 OriginalQuestion = project.OriginalQuestion,
                 VideoTitle = project.Script.Title,
@@ -249,11 +255,14 @@ public sealed class ProjectPipeline(
 
     private async Task GenerateScriptAsync(
         VideoProject project,
+        int attempt,
         CancellationToken cancellationToken)
     {
         var generated = await textGeneration.GenerateScriptAsync(
             new ScriptGenerationRequest
             {
+                ProjectId = project.Id,
+                Attempt = Math.Max(1, attempt),
                 OriginalQuestion = project.OriginalQuestion,
                 Language = "pt-BR",
                 DesiredDurationSeconds =
@@ -288,6 +297,7 @@ public sealed class ProjectPipeline(
 
     private async Task GenerateScenesAsync(
         VideoProject project,
+        int attempt,
         CancellationToken cancellationToken)
     {
         if (project.Script is null)
@@ -298,6 +308,8 @@ public sealed class ProjectPipeline(
         var drafts = await textGeneration.GenerateScenesAsync(
             new SceneGenerationRequest
             {
+                ProjectId = project.Id,
+                Attempt = Math.Max(1, attempt),
                 OriginalQuestion = project.OriginalQuestion,
                 Script = project.Script.FullText,
                 DesiredDurationSeconds =
@@ -405,6 +417,7 @@ public sealed class ProjectPipeline(
                 {
                     ProjectId = project.Id,
                     SceneId = scene.Id,
+                    Attempt = scene.AttemptCount,
                     Text = scene.Narration,
                     PreviousText = previousText,
                     NextText = nextText,
@@ -513,6 +526,7 @@ public sealed class ProjectPipeline(
                     {
                         ProjectId = project.Id,
                         SceneId = scene.Id,
+                        Attempt = scene.AttemptCount,
                         Prompt = scene.Prompt,
                         DurationSeconds = (int)Math.Ceiling(scene.DurationSeconds),
                         AspectRatio = _videoOptions.AspectRatio,
@@ -698,12 +712,9 @@ public sealed class ProjectPipeline(
 
     private static SceneStatus ResolveReadyStatus(Scene scene, bool hasVisual)
     {
-        if (scene.AudioDurationSeconds is not null &&
-            scene.VideoDurationSeconds is not null &&
-            scene.AudioDurationSeconds.Value - scene.VideoDurationSeconds.Value > 1.5)
+        if (RenderReadiness.NeedsDurationReview(scene))
         {
-            scene.ErrorMessage =
-                "A narração ficou maior do que a duração máxima da cena. Revise o texto.";
+            scene.ErrorMessage = RenderReadiness.DurationReviewMessage(scene);
             return SceneStatus.NeedsReview;
         }
 

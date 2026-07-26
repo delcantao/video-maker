@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
+using VideoMaker.Infrastructure.Costs;
 
 namespace VideoMaker.Infrastructure;
 
@@ -12,7 +13,8 @@ public sealed class OpenAiThumbnailBriefGenerationService(
     HttpClient httpClient,
     IOptions<ThumbnailOptions> thumbnailOptions,
     IOptions<AiProviderOptions> aiOptions,
-    IOptions<WorkerOptions> workerOptions) : IThumbnailBriefGenerationService
+    IOptions<WorkerOptions> workerOptions,
+    IVideoApiUsageTracker? usageTracker = null) : IThumbnailBriefGenerationService
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
@@ -25,6 +27,38 @@ public sealed class OpenAiThumbnailBriefGenerationService(
 
     public async Task<GeneratedThumbnailBrief> GenerateAsync(
         ThumbnailBriefGenerationRequest request,
+        CancellationToken cancellationToken)
+    {
+        var usage = await ApiUsageSession.StartAsync(
+            usageTracker,
+            new ApiUsageStart(
+                request.ProjectId,
+                null,
+                ApiProviders.OpenAi,
+                ApiOperations.GenerateThumbnailTitle,
+                _options.Model,
+                request.Attempt),
+            cancellationToken);
+        try
+        {
+            return await GenerateCoreAsync(request, usage, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            await usage.CancelAsync();
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await usage.FailAsync(exception);
+            throw;
+        }
+    }
+
+    private async Task<GeneratedThumbnailBrief> GenerateCoreAsync(
+        ThumbnailBriefGenerationRequest request,
+        ApiUsageSession usage,
         CancellationToken cancellationToken)
     {
         var systemPrompt =
@@ -79,7 +113,11 @@ public sealed class OpenAiThumbnailBriefGenerationService(
 
         if (!response.IsSuccessStatusCode)
         {
-            throw CreateError(response.StatusCode);
+            var exception = CreateError(response.StatusCode);
+            await usage.FailAsync(
+                exception,
+                ProviderUsageCapture.RequestOnly(response));
+            throw exception;
         }
 
         await using var responseStream =
@@ -87,6 +125,10 @@ public sealed class OpenAiThumbnailBriefGenerationService(
         using var document = await JsonDocument.ParseAsync(
             responseStream,
             cancellationToken: cancellationToken);
+        var capturedUsage = ProviderUsageCapture.OpenAi(
+            document.RootElement,
+            response);
+        usage.Capture(capturedUsage);
         ThumbnailBriefOutput output;
         try
         {
@@ -109,7 +151,7 @@ public sealed class OpenAiThumbnailBriefGenerationService(
                 "A OpenAI não retornou uma pergunta curta válida para a thumbnail.");
         }
 
-        return new GeneratedThumbnailBrief
+        var result = new GeneratedThumbnailBrief
         {
             Question = question,
             Theme = output.Theme.Trim(),
@@ -127,6 +169,8 @@ public sealed class OpenAiThumbnailBriefGenerationService(
                 .Take(3)
                 .ToArray()
         };
+        await usage.CompleteAsync(capturedUsage, cancellationToken);
+        return result;
     }
 
     private static string ExtractOutputText(JsonElement root)

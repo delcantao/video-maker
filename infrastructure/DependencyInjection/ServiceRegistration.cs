@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure.Data;
 using VideoMaker.Infrastructure.DB;
+using VideoMaker.Infrastructure.Costs;
 using VideoMaker.Infrastructure.Providers.Images;
 
 namespace VideoMaker.Infrastructure;
@@ -43,6 +44,12 @@ public static class ServiceRegistration
             configuration.GetSection(SceneGenerationOptions.SectionName));
         services.AddSingleton<LocalFileStorage>();
         services.AddSingleton<BackgroundMusicPlaylistSelector>();
+        services.AddSingleton<IApiCostCalculator, OpenAiCostCalculator>();
+        services.AddSingleton<IApiCostCalculator, ElevenLabsCostCalculator>();
+        services.AddSingleton<IApiCostCalculator, ViduCostCalculator>();
+        services.AddSingleton<IApiCostCalculator, GoogleVeoCostCalculator>();
+        services.AddSingleton<ApiCostCalculatorResolver>();
+        services.AddScoped<IVideoApiUsageTracker, VideoApiUsageTracker>();
 
         services.AddAiProviders(configuration);
         services.AddThumbnails(configuration);
@@ -97,6 +104,11 @@ public static class ServiceRegistration
         });
         services.AddHttpClient<GoogleVeoVideoGenerationService>(client =>
             client.Timeout = TimeSpan.FromMinutes(2));
+        services.AddHttpClient<ViduQ2VideoGenerationService>(client =>
+        {
+            client.BaseAddress = new Uri("https://api.vidu.com/ent/v2/");
+            client.Timeout = TimeSpan.FromMinutes(5);
+        }).RemoveAllLoggers();
         services.AddScoped<StockMediaVideoGenerationService>();
         services.AddScoped<StockMediaImageGenerationService>();
 
@@ -128,6 +140,11 @@ public static class ServiceRegistration
         {
             services.AddScoped<IVideoGenerationService>(
                 provider => provider.GetRequiredService<StockMediaVideoGenerationService>());
+        }
+        else if (Is(options.Video.Provider, "ViduQ2"))
+        {
+            services.AddScoped<IVideoGenerationService>(
+                provider => provider.GetRequiredService<ViduQ2VideoGenerationService>());
         }
         else
         {
@@ -274,6 +291,25 @@ public static class ServiceRegistration
                 "O GoogleProjectId do Google Veo não foi configurado.");
             Require(options.Video.Location, "A região do Google Veo não foi configurada.");
             Require(options.Video.Model, "O modelo do Google Veo não foi configurado.");
+        }
+        else if (Is(options.Video.Provider, "ViduQ2"))
+        {
+            Require(
+                options.Video.ApiKey,
+                "A chave da API do Vidu não foi configurada.");
+            Require(
+                options.Video.Model,
+                "O modelo text-to-video do Vidu Q2 não foi configurado.");
+            Require(
+                options.Video.ImageToVideoModel,
+                "O modelo image-to-video do Vidu Q2 não foi configurado.");
+            if (options.Video.PollIntervalSeconds <= 0 ||
+                options.Video.TimeoutMinutes <= 0 ||
+                options.Video.MaxDownloadBytes <= 0)
+            {
+                throw new InvalidOperationException(
+                    "Os limites de polling, timeout ou download do Vidu Q2 são inválidos.");
+            }
         }
         else if (!Is(options.Video.Provider, "Fake") &&
                  !Is(options.Video.Provider, "StockMedia"))

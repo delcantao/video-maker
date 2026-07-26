@@ -29,6 +29,7 @@ public sealed class VideoProject
     public Script? Script { get; set; }
     public List<Scene> Scenes { get; set; } = [];
     public List<ProjectJob> Jobs { get; set; } = [];
+    public List<VideoApiUsage> ApiUsages { get; set; } = [];
 }
 
 public sealed class Script
@@ -65,6 +66,7 @@ public sealed class Scene
     public DateTimeOffset? CompletedAt { get; set; }
     public VideoProject Project { get; set; } = null!;
     public List<Asset> Assets { get; set; } = [];
+    public List<VideoApiUsage> ApiUsages { get; set; } = [];
 }
 
 public sealed class Asset

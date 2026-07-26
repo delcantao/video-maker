@@ -358,6 +358,34 @@ Quando `AiProviders__Video__Provider=GoogleVeo`, o Veo é usado somente em cenas
 a operação, consulta o status e baixa o MP4; o navegador apenas acompanha o
 estado pelo HTMX.
 
+### Vidu Q2
+
+O Vidu é uma alternativa de vídeo de IA para cenas `ai_video`. A integração usa
+o endpoint assíncrono oficial, consulta o `task_id` até a conclusão e salva o
+MP4 imediatamente no armazenamento local:
+
+```text
+AiProviders__Video__Provider=ViduQ2
+AiProviders__Video__Model=viduq2
+AiProviders__Video__ImageToVideoModel=viduq2-turbo
+AiProviders__Video__ApiKey=sua-chave
+AiProviders__Video__AspectRatio=16:9
+AiProviders__Video__Resolution=1080p
+AiProviders__Video__PollIntervalSeconds=10
+AiProviders__Video__TimeoutMinutes=15
+```
+
+`viduq2` é usado para text-to-video. Quando `FirstFrameImagePath` estiver
+presente, o adaptador muda para image-to-video com `viduq2-turbo`, aceitando
+PNG, JPEG ou WebP local em Base64. A duração é limitada ao intervalo suportado
+de 1 a 10 segundos. Áudio e BGM do Vidu ficam desativados porque a pipeline já
+aplica narração e música separadamente.
+
+A chave somente é obrigatória quando `ViduQ2` for o provedor ativo. Até ela ser
+configurada, mantenha `AiProviders__Video__Provider=StockMedia` ou `Fake`.
+Nunca coloque a chave em `appsettings.json` ou no repositório; preencha apenas
+o `.env` local ou o gerenciador de segredos do ambiente.
+
 ## Banco de mídia — Pexels e Pixabay
 
 Cenas `stock_video` pesquisam primeiro no Pexels e usam Pixabay como fallback.
@@ -466,6 +494,8 @@ AiProviders__Speech__OutputFormat
 
 AiProviders__Video__Provider
 AiProviders__Video__Model
+AiProviders__Video__ApiKey
+AiProviders__Video__ImageToVideoModel
 AiProviders__Video__GoogleProjectId
 AiProviders__Video__Location
 AiProviders__Video__AspectRatio
@@ -473,6 +503,7 @@ AiProviders__Video__Resolution
 AiProviders__Video__GenerateAudio
 AiProviders__Video__PollIntervalSeconds
 AiProviders__Video__TimeoutMinutes
+AiProviders__Video__MaxDownloadBytes
 AiProviders__Image__Provider
 
 SceneGeneration__DesiredProjectDurationSeconds
@@ -572,6 +603,7 @@ Worker__AbandonedJobRecoveryIntervalSeconds=60
 POST /projects
 GET  /projects
 GET  /projects/{id}
+GET  /api/videos/{id}/costs
 
 POST /projects/{id}/generate-script
 POST /projects/{id}/generate-scenes
@@ -609,13 +641,60 @@ $project = Invoke-RestMethod `
 Invoke-RestMethod -Uri "http://localhost:8080/projects/$($project.id)"
 ```
 
+## Rastreamento de custos das APIs
+
+Cada chamada paga é registrada em `VideoApiUsages` antes do envio ao provedor.
+O registro preserva projeto, cena, tentativa, operação, modelo, request/task ID,
+estado, tokens, créditos, segundos, resolução, áudio e uma cópia JSON somente
+dos metadados de uso. Prompts, respostas completas, chaves e mídia base64 não
+são persistidos nessa tabela.
+
+Os preços ficam em `ApiPrices` e são escolhidos pelo instante da chamada,
+provedor, modelo, operação, resolução e presença de áudio. A migration
+`SeedPublicApiPrices` cadastra os preços públicos Standard/PAYG consultados em
+2026-07-26 para os modelos integrados atualmente:
+
+| Provedor/modelo | Unidade | Preço público cadastrado |
+| --- | --- | --- |
+| OpenAI `gpt-5-nano` | 1 milhão de tokens | entrada US$ 0,05; cache US$ 0,005; saída US$ 0,40 |
+| OpenAI `gpt-5.6-terra` | 1 milhão de tokens, contexto curto | entrada US$ 2,50; cache US$ 0,25; saída US$ 15,00 |
+| OpenAI `gpt-image-2` | 1 milhão de tokens | texto de entrada US$ 5,00; cache US$ 1,25; imagem de saída US$ 30,00 |
+| ElevenLabs `eleven_multilingual_v2` / `eleven_v3` | crédito/caractere faturável | US$ 0,0001, equivalente a US$ 0,10 por 1.000 caracteres |
+| Vidu `viduq2` / `viduq2-turbo` | crédito retornado pela API | US$ 0,005 |
+| Google `veo-3.1-generate-001` | segundo, 720p ou 1080p | US$ 0,20 sem áudio; US$ 0,40 com áudio |
+
+Cada linha preserva `SourceUrl`, `Notes`, `EffectiveFrom` e `EffectiveTo`.
+Snapshots datados do OpenAI, como `gpt-5-nano-2025-08-07`, reutilizam
+automaticamente o preço do alias. Não edite uma versão histórica depois que ela
+tiver sido usada; encerre-a em `EffectiveTo` e crie outra.
+
+Exemplo para preencher uma versão OpenAI já criada:
+
+```sql
+UPDATE "ApiPrices"
+SET "InputTokenPricePerMillion" = :input_price,
+    "CachedInputTokenPricePerMillion" = :cached_input_price,
+    "OutputTokenPricePerMillion" = :output_price,
+    "Notes" = 'Valores conferidos em AAAA-MM-DD'
+WHERE "Id" = '10000000-0000-0000-0000-000000000001';
+```
+
+Atualize os valores quando o fornecedor alterar a tabela oficial. ElevenLabs
+suporta custo marginal e custo alocado da assinatura; Vidu usa créditos; Veo
+usa segundos, resolução e áudio.
+Quando faltam preço ou métricas, a chamada aparece como custo desconhecido em
+vez de ser tratada como custo zero. O contrato
+`IProviderCostReconciliationService` reserva a integração futura com faturas ou
+relatórios oficiais.
+
 ## Arquivos e banco
 
 ```text
 domain/                         entidades, estados e contratos
 infrastructure/
   Configuration/               opções de providers, worker, storage e FFmpeg
-  Data/                        DbContext e migrations
+  Costs/                       medição, calculadoras e resumo de custos
+  DB/                          DbContext e migrations
   DependencyInjection/         composição dos serviços
   Media/                       FFmpeg e geração de placeholders
   Pipeline/                    orquestração do projeto por cenas
@@ -625,7 +704,7 @@ infrastructure/
     Speech/                    Fake e ElevenLabs
     StockMedia/                Pexels, Pixabay, Fake, cache, seleção e download
     Text/                      Fake e OpenAI
-    Video/                     Fake, Google Veo e normalização de duração
+    Video/                     Fake, Google Veo, Vidu Q2 e duração
   Storage/                     armazenamento local seguro
 web/                            APIs, Razor Pages, HTMX e CSS
 workers/                        consumidor da fila persistida
@@ -645,7 +724,10 @@ data/assets/
 
 A fila usa `ProjectJobs`. A migration inicial também atualiza, sem apagar
 dados, bancos antigos que haviam sido criados por `EnsureCreated`. A migration
-`AddStockMediaSourceMetadata` adiciona o manifesto JSONB de origem aos assets.
+`AddStockMediaSourceMetadata` adiciona o manifesto JSONB de origem aos assets e
+`AddApiCostTracking` adiciona medições e preços versionados.
+`SeedPublicApiPrices` preenche os preços públicos vigentes e recalcula usos
+históricos que ainda estavam com custo desconhecido.
 
 Comandos manuais de migration:
 
@@ -702,7 +784,9 @@ as cobranças e quotas.
 - argumentos do FFmpeg usam `ProcessStartInfo.ArgumentList`;
 - chamadas externas respeitam timeout, cancelamento e retry somente para
   timeout, HTTP 429, HTTP 5xx ou falha transitória;
-- OpenAI, ElevenLabs, Google Cloud e armazenamento externo podem gerar custos,
-  que não estão incluídos no projeto;
+- as estimativas locais dependem dos preços configurados e não substituem a
+  fatura oficial do provedor;
+- a aplicação ainda não possui autenticação geral de usuários; o endpoint de
+  custos segue o mesmo controle de acesso local dos demais endpoints;
 - imagens reais, clonagem de voz na UI, WebSocket, SignalR e storage R2/S3 não
   fazem parte desta etapa.

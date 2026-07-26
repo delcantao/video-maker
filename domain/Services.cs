@@ -13,6 +13,8 @@ public interface ITextGenerationService
 
 public sealed class ScriptGenerationRequest
 {
+    public Guid ProjectId { get; set; }
+    public int Attempt { get; set; } = 1;
     public string OriginalQuestion { get; set; } = "";
     public string Language { get; set; } = "pt-BR";
     public int DesiredDurationSeconds { get; set; } = 60;
@@ -33,6 +35,8 @@ public sealed class GeneratedScript
 
 public sealed class SceneGenerationRequest
 {
+    public Guid ProjectId { get; set; }
+    public int Attempt { get; set; } = 1;
     public string OriginalQuestion { get; set; } = "";
     public string Script { get; set; } = "";
     public int DesiredDurationSeconds { get; set; } = 60;
@@ -54,6 +58,8 @@ public sealed class GeneratedScene
 
 public sealed class ThumbnailBriefGenerationRequest
 {
+    public Guid ProjectId { get; set; }
+    public int Attempt { get; set; } = 1;
     public string OriginalQuestion { get; set; } = "";
     public string VideoTitle { get; set; } = "";
     public string Script { get; set; } = "";
@@ -86,6 +92,7 @@ public sealed class SpeechGenerationRequest
 {
     public Guid ProjectId { get; set; }
     public Guid SceneId { get; set; }
+    public int Attempt { get; set; } = 1;
     public string Text { get; set; } = "";
     public string? PreviousText { get; set; }
     public string? NextText { get; set; }
@@ -120,6 +127,7 @@ public sealed class VideoGenerationRequest
 {
     public Guid ProjectId { get; set; }
     public Guid SceneId { get; set; }
+    public int Attempt { get; set; } = 1;
     public string Prompt { get; set; } = "";
     public int DurationSeconds { get; set; }
     public string AspectRatio { get; set; } = "16:9";
@@ -170,6 +178,8 @@ public interface IThumbnailBackgroundGenerationService
 
 public sealed class ThumbnailBackgroundGenerationRequest
 {
+    public Guid ProjectId { get; set; }
+    public int Attempt { get; set; } = 1;
     public string Prompt { get; set; } = "";
     public int Width { get; set; } = 1280;
     public int Height { get; set; } = 720;
@@ -193,6 +203,7 @@ public interface IThumbnailGenerationService
 public sealed class ThumbnailGenerationRequest
 {
     public Guid ProjectId { get; set; }
+    public int Attempt { get; set; } = 1;
     public ThumbnailFormat Format { get; set; } = ThumbnailFormat.YouTube;
     public string OriginalQuestion { get; set; } = "";
     public string VideoTitle { get; set; } = "";

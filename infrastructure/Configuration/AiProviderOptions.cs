@@ -35,6 +35,8 @@ public sealed class VideoProviderOptions
 {
     public string Provider { get; set; } = "Fake";
     public string Model { get; set; } = "veo-3.1-generate-001";
+    public string ApiKey { get; set; } = "";
+    public string ImageToVideoModel { get; set; } = "viduq2-turbo";
     public string GoogleProjectId { get; set; } = "";
     public string Location { get; set; } = "us-central1";
     public string AspectRatio { get; set; } = "16:9";
@@ -42,6 +44,7 @@ public sealed class VideoProviderOptions
     public bool GenerateAudio { get; set; }
     public int PollIntervalSeconds { get; set; } = 10;
     public int TimeoutMinutes { get; set; } = 15;
+    public long MaxDownloadBytes { get; set; } = 262_144_000;
 }
 
 public sealed class ImageProviderOptions

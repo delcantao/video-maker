@@ -2,6 +2,31 @@ namespace VideoMaker.Domain;
 
 public static class RenderReadiness
 {
+    public const double DurationToleranceSeconds = 1.5;
+
+    public static bool NeedsDurationReview(Scene scene) =>
+        scene.AudioDurationSeconds is not null &&
+        scene.VideoDurationSeconds is not null &&
+        scene.AudioDurationSeconds.Value -
+        scene.VideoDurationSeconds.Value >
+        DurationToleranceSeconds;
+
+    public static string DurationReviewMessage(Scene scene)
+    {
+        if (scene.AudioDurationSeconds is null ||
+            scene.VideoDurationSeconds is null)
+        {
+            return "Revise a duração da narração e do visual antes de renderizar.";
+        }
+
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var audio = scene.AudioDurationSeconds.Value.ToString("0.0", culture);
+        var video = scene.VideoDurationSeconds.Value.ToString("0.0", culture);
+        return $"A narração dura {audio}s, mas o vídeo dura {video}s. " +
+               "Encurte a narração e gere o áudio novamente ou gere outro " +
+               "visual com duração suficiente.";
+    }
+
     public static string? FindIssue(IReadOnlyCollection<Scene> scenes)
     {
         if (scenes.Count == 0)
@@ -13,7 +38,8 @@ public static class RenderReadiness
         {
             if (scene.Status == SceneStatus.NeedsReview)
             {
-                return $"A cena {scene.Order} precisa de revisão.";
+                return $"A cena {scene.Order} precisa de ajuste. " +
+                       DurationReviewMessage(scene);
             }
 
             if (scene.Status == SceneStatus.Failed)

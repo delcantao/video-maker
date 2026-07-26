@@ -1,9 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
+using VideoMaker.Infrastructure.Costs;
 
 namespace VideoMaker.Infrastructure;
 
@@ -11,7 +13,8 @@ public sealed class ElevenLabsTextToSpeechService(
     HttpClient httpClient,
     LocalFileStorage storage,
     IOptions<AiProviderOptions> aiOptions,
-    IOptions<WorkerOptions> workerOptions) : ITextToSpeechService
+    IOptions<WorkerOptions> workerOptions,
+    IVideoApiUsageTracker? usageTracker = null) : ITextToSpeechService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly SpeechProviderOptions _options = aiOptions.Value.Speech;
@@ -19,6 +22,38 @@ public sealed class ElevenLabsTextToSpeechService(
 
     public async Task<SpeechGenerationResult> GenerateAsync(
         SpeechGenerationRequest request,
+        CancellationToken cancellationToken)
+    {
+        var usage = await ApiUsageSession.StartAsync(
+            usageTracker,
+            new ApiUsageStart(
+                request.ProjectId,
+                request.SceneId,
+                ApiProviders.ElevenLabs,
+                ApiOperations.TextToSpeech,
+                _options.Model,
+                request.Attempt),
+            cancellationToken);
+        try
+        {
+            return await GenerateCoreAsync(request, usage, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            await usage.CancelAsync();
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await usage.FailAsync(exception);
+            throw;
+        }
+    }
+
+    private async Task<SpeechGenerationResult> GenerateCoreAsync(
+        SpeechGenerationRequest request,
+        ApiUsageSession usage,
         CancellationToken cancellationToken)
     {
         var body = new
@@ -54,8 +89,11 @@ public sealed class ElevenLabsTextToSpeechService(
 
         if (!response.IsSuccessStatusCode)
         {
-            throw CreateError(response.StatusCode);
+            var exception = CreateError(response.StatusCode);
+            await usage.FailAsync(exception, CaptureUsage(response, null));
+            throw exception;
         }
+        usage.Capture(CaptureUsage(response, null));
 
         await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(
@@ -107,12 +145,16 @@ public sealed class ElevenLabsTextToSpeechService(
             storage.PrepareFile(alignmentRelativePath),
             BuildAlignmentDiagnosticJson(root),
             cancellationToken);
+        var duration = alignment.Max(x => x.EndSeconds);
+        await usage.CompleteAsync(
+            CaptureUsage(response, duration),
+            cancellationToken);
 
         return new SpeechGenerationResult
         {
             AudioFilePath = audioRelativePath,
             AlignmentFilePath = alignmentRelativePath,
-            DurationSeconds = alignment.Max(x => x.EndSeconds),
+            DurationSeconds = duration,
             Alignment = alignment,
             Provider = "ElevenLabs",
             Model = _options.Model
@@ -215,6 +257,42 @@ public sealed class ElevenLabsTextToSpeechService(
 
     private static string? NullIfBlank(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private ApiUsageCompletion CaptureUsage(
+        HttpResponseMessage response,
+        double? durationSeconds)
+    {
+        var characterCost = ProviderUsageCapture.Header(
+            response.Headers,
+            "character-cost");
+        var credits = decimal.TryParse(
+            characterCost,
+            NumberStyles.Number,
+            CultureInfo.InvariantCulture,
+            out var parsedCredits)
+            ? parsedCredits
+            : (decimal?)null;
+        var requestId = ProviderUsageCapture.Header(
+            response.Headers,
+            "request-id");
+        var traceId = ProviderUsageCapture.Header(
+            response.Headers,
+            "x-trace-id");
+        return new ApiUsageCompletion
+        {
+            ProviderRequestId = requestId,
+            Model = _options.Model,
+            CreditsUsed = credits,
+            GeneratedSeconds = durationSeconds.HasValue
+                ? (decimal)durationSeconds.Value
+                : null,
+            RawUsageJson = JsonSerializer.Serialize(new
+            {
+                characterCost = credits,
+                traceId
+            })
+        };
+    }
 
     private static ProviderException CreateError(HttpStatusCode statusCode) =>
         statusCode switch

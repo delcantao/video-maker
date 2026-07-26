@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
+using VideoMaker.Infrastructure.Costs;
 
 namespace VideoMaker.Infrastructure;
 
@@ -11,7 +12,8 @@ public sealed class OpenAiThumbnailBackgroundGenerationService(
     HttpClient httpClient,
     IOptions<ThumbnailOptions> thumbnailOptions,
     IOptions<AiProviderOptions> aiOptions,
-    IOptions<WorkerOptions> workerOptions) : IThumbnailBackgroundGenerationService
+    IOptions<WorkerOptions> workerOptions,
+    IVideoApiUsageTracker? usageTracker = null) : IThumbnailBackgroundGenerationService
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
@@ -24,6 +26,39 @@ public sealed class OpenAiThumbnailBackgroundGenerationService(
 
     public async Task<ThumbnailBackgroundGenerationResult> GenerateAsync(
         ThumbnailBackgroundGenerationRequest request,
+        CancellationToken cancellationToken)
+    {
+        var usage = await ApiUsageSession.StartAsync(
+            usageTracker,
+            new ApiUsageStart(
+                request.ProjectId,
+                null,
+                ApiProviders.OpenAi,
+                ApiOperations.GenerateThumbnailBackground,
+                _options.Model,
+                request.Attempt,
+                $"{request.Width}x{request.Height}:{_options.Quality}"),
+            cancellationToken);
+        try
+        {
+            return await GenerateCoreAsync(request, usage, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            await usage.CancelAsync();
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await usage.FailAsync(exception);
+            throw;
+        }
+    }
+
+    private async Task<ThumbnailBackgroundGenerationResult> GenerateCoreAsync(
+        ThumbnailBackgroundGenerationRequest request,
+        ApiUsageSession usage,
         CancellationToken cancellationToken)
     {
         var body = new
@@ -53,7 +88,11 @@ public sealed class OpenAiThumbnailBackgroundGenerationService(
 
         if (!response.IsSuccessStatusCode)
         {
-            throw CreateError(response.StatusCode);
+            var exception = CreateError(response.StatusCode);
+            await usage.FailAsync(
+                exception,
+                ProviderUsageCapture.RequestOnly(response));
+            throw exception;
         }
 
         await using var responseStream = await response.Content.ReadAsStreamAsync(
@@ -61,6 +100,15 @@ public sealed class OpenAiThumbnailBackgroundGenerationService(
         using var document = await JsonDocument.ParseAsync(
             responseStream,
             cancellationToken: cancellationToken);
+        var capturedUsage = ProviderUsageCapture.OpenAi(
+            document.RootElement,
+            response,
+            generatedItems: 1) with
+        {
+            Resolution =
+                $"{request.Width}x{request.Height}:{_options.Quality}"
+        };
+        usage.Capture(capturedUsage);
         var imageData = document.RootElement
             .GetProperty("data")[0]
             .GetProperty("b64_json")
@@ -88,13 +136,15 @@ public sealed class OpenAiThumbnailBackgroundGenerationService(
             out var requestIds)
             ? requestIds.FirstOrDefault()
             : null;
-        return new ThumbnailBackgroundGenerationResult
+        var result = new ThumbnailBackgroundGenerationResult
         {
             ImageBytes = imageBytes,
             Provider = "OpenAI",
             Model = _options.Model,
             ExternalRequestId = requestId
         };
+        await usage.CompleteAsync(capturedUsage, cancellationToken);
+        return result;
     }
 
     private static string ResolveApiKey(

@@ -19,6 +19,8 @@ public sealed class ThumbnailGenerationService(
         var brief = await briefGeneration.GenerateAsync(
             new ThumbnailBriefGenerationRequest
             {
+                ProjectId = request.ProjectId,
+                Attempt = request.Attempt,
                 OriginalQuestion = request.OriginalQuestion,
                 VideoTitle = request.VideoTitle,
                 Script = request.Script,
@@ -39,6 +41,8 @@ public sealed class ThumbnailGenerationService(
         var background = await backgroundGeneration.GenerateAsync(
             new ThumbnailBackgroundGenerationRequest
             {
+                ProjectId = request.ProjectId,
+                Attempt = request.Attempt,
                 Prompt = prompt,
                 Width = generationWidth,
                 Height = generationHeight

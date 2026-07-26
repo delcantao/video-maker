@@ -6,6 +6,7 @@ using System.Text.Json;
 using Google.Apis.Auth.OAuth2;
 using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
+using VideoMaker.Infrastructure.Costs;
 
 namespace VideoMaker.Infrastructure;
 
@@ -13,7 +14,8 @@ public sealed class GoogleVeoVideoGenerationService(
     HttpClient httpClient,
     LocalFileStorage storage,
     IOptions<AiProviderOptions> aiOptions,
-    IOptions<WorkerOptions> workerOptions) : IVideoGenerationService
+    IOptions<WorkerOptions> workerOptions,
+    IVideoApiUsageTracker? usageTracker = null) : IVideoGenerationService
 {
     private const string CloudPlatformScope =
         "https://www.googleapis.com/auth/cloud-platform";
@@ -26,6 +28,53 @@ public sealed class GoogleVeoVideoGenerationService(
         CancellationToken cancellationToken)
     {
         var duration = VideoDuration.NormalizeForVeo(request.DurationSeconds);
+        var resolution = string.IsNullOrWhiteSpace(request.Resolution)
+            ? _options.Resolution
+            : request.Resolution;
+        var operation = string.IsNullOrWhiteSpace(request.FirstFrameImagePath)
+            ? ApiOperations.TextToVideo
+            : ApiOperations.ImageToVideo;
+        var usage = await ApiUsageSession.StartAsync(
+            usageTracker,
+            new ApiUsageStart(
+                request.ProjectId,
+                request.SceneId,
+                ApiProviders.GoogleVeo,
+                operation,
+                _options.Model,
+                request.Attempt,
+                resolution,
+                _options.GenerateAudio),
+            cancellationToken);
+        try
+        {
+            return await GenerateCoreAsync(
+                request,
+                duration,
+                resolution,
+                usage,
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            await usage.CancelAsync();
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await usage.FailAsync(exception);
+            throw;
+        }
+    }
+
+    private async Task<VideoGenerationResult> GenerateCoreAsync(
+        VideoGenerationRequest request,
+        int duration,
+        string resolution,
+        ApiUsageSession usage,
+        CancellationToken cancellationToken)
+    {
         var accessToken = await GetAccessTokenAsync(cancellationToken);
         var endpoint = CreateModelEndpoint("predictLongRunning");
         var instance = await CreateInstanceAsync(request, cancellationToken);
@@ -37,9 +86,7 @@ public sealed class GoogleVeoVideoGenerationService(
                 aspectRatio = string.IsNullOrWhiteSpace(request.AspectRatio)
                     ? _options.AspectRatio
                     : request.AspectRatio,
-                resolution = string.IsNullOrWhiteSpace(request.Resolution)
-                    ? _options.Resolution
-                    : request.Resolution,
+                resolution,
                 durationSeconds = duration,
                 generateAudio = _options.GenerateAudio,
                 sampleCount = 1
@@ -53,10 +100,19 @@ public sealed class GoogleVeoVideoGenerationService(
             cancellationToken);
         if (!startResponse.IsSuccessStatusCode)
         {
-            throw CreateError(startResponse.StatusCode);
+            var exception = CreateError(startResponse.StatusCode);
+            await usage.FailAsync(
+                exception,
+                ProviderUsageCapture.RequestOnly(startResponse));
+            throw exception;
         }
 
         var operationName = await ReadOperationNameAsync(startResponse, cancellationToken);
+        usage.Capture(CreateUsageCompletion(
+            operationName,
+            duration,
+            resolution,
+            "started"));
         var stopwatch = Stopwatch.StartNew();
         var timeout = TimeSpan.FromMinutes(Math.Max(1, _options.TimeoutMinutes));
         var pollInterval = TimeSpan.FromSeconds(Math.Max(1, _options.PollIntervalSeconds));
@@ -94,13 +150,21 @@ public sealed class GoogleVeoVideoGenerationService(
                 continue;
             }
 
-            return await SaveCompletedVideoAsync(
+            var result = await SaveCompletedVideoAsync(
                 request,
                 duration,
                 operationName,
                 root,
                 accessToken,
                 cancellationToken);
+            await usage.CompleteAsync(
+                CreateUsageCompletion(
+                    operationName,
+                    duration,
+                    resolution,
+                    "completed"),
+                cancellationToken);
+            return result;
         }
 
         throw new ProviderException(
@@ -324,6 +388,29 @@ public sealed class GoogleVeoVideoGenerationService(
         throw new ProviderException(
             "O Google Veo não retornou o identificador da operação.");
     }
+
+    private ApiUsageCompletion CreateUsageCompletion(
+        string operationName,
+        int duration,
+        string resolution,
+        string state) =>
+        new()
+        {
+            ProviderTaskId = operationName,
+            Model = _options.Model,
+            GeneratedSeconds = duration,
+            GeneratedItems = 1,
+            Resolution = resolution,
+            IncludesAudio = _options.GenerateAudio,
+            RawUsageJson = JsonSerializer.Serialize(new
+            {
+                operationName,
+                duration,
+                resolution,
+                includesAudio = _options.GenerateAudio,
+                state
+            })
+        };
 
     private static ProviderException CreateError(HttpStatusCode statusCode) =>
         statusCode switch

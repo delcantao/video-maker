@@ -12,6 +12,8 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<ProjectJob> Jobs => Set<ProjectJob>();
     public DbSet<YouTubeCredential> YouTubeCredentials => Set<YouTubeCredential>();
+    public DbSet<VideoApiUsage> VideoApiUsages => Set<VideoApiUsage>();
+    public DbSet<ApiPrice> ApiPrices => Set<ApiPrice>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -48,6 +50,10 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
                 .WithOne(x => x.Project)
                 .HasForeignKey(x => x.ProjectId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasMany(x => x.ApiUsages)
+                .WithOne(x => x.Video)
+                .HasForeignKey(x => x.VideoId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Script>(entity =>
@@ -78,6 +84,10 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
                 .WithOne(x => x.Scene)
                 .HasForeignKey(x => x.SceneId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasMany(x => x.ApiUsages)
+                .WithOne(x => x.Scene)
+                .HasForeignKey(x => x.SceneId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<Asset>(entity =>
@@ -111,6 +121,85 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
             entity.Property(x => x.Scope).HasMaxLength(1_000);
             entity.Property(x => x.TokenType).HasMaxLength(40);
             entity.HasIndex(x => x.UpdatedAt);
+        });
+
+        modelBuilder.Entity<VideoApiUsage>(entity =>
+        {
+            entity.ToTable("VideoApiUsages");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Provider).HasMaxLength(80);
+            entity.Property(x => x.Operation).HasMaxLength(80);
+            entity.Property(x => x.Model).HasMaxLength(160);
+            entity.Property(x => x.ServiceTier).HasMaxLength(80);
+            entity.Property(x => x.ProviderRequestId).HasMaxLength(500);
+            entity.Property(x => x.ProviderTaskId).HasMaxLength(500);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(200);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
+            entity.Property(x => x.CostStatus).HasConversion<string>().HasMaxLength(24);
+            entity.Property(x => x.Resolution).HasMaxLength(40);
+            entity.Property(x => x.RawUsageJson).HasColumnType("jsonb");
+            entity.Property(x => x.ErrorCode).HasMaxLength(120);
+            entity.Property(x => x.ErrorMessage).HasMaxLength(2_000);
+            entity.Property(x => x.Currency).HasMaxLength(8);
+            entity.Property(x => x.ReconciliationSource).HasMaxLength(500);
+            entity.Property(x => x.CreditsUsed).HasPrecision(20, 8);
+            entity.Property(x => x.OverageUnits).HasPrecision(20, 8);
+            entity.Property(x => x.GeneratedSeconds).HasPrecision(20, 8);
+            entity.Property(x => x.EstimatedCost).HasPrecision(20, 8);
+            entity.Property(x => x.MarginalCost).HasPrecision(20, 8);
+            entity.Property(x => x.AllocatedCost).HasPrecision(20, 8);
+            entity.Property(x => x.ReconciledCost).HasPrecision(20, 8);
+            entity.HasIndex(x => x.VideoId);
+            entity.HasIndex(x => x.SceneId);
+            entity.HasIndex(x => x.Provider);
+            entity.HasIndex(x => x.CreatedAt);
+            entity.HasIndex(x => x.IdempotencyKey).IsUnique();
+            entity.HasIndex(x => new { x.Provider, x.ProviderRequestId })
+                .IsUnique()
+                .HasFilter("\"ProviderRequestId\" IS NOT NULL");
+            entity.HasIndex(x => new { x.Provider, x.ProviderTaskId })
+                .IsUnique()
+                .HasFilter("\"ProviderTaskId\" IS NOT NULL");
+            entity.HasIndex(x => new
+            {
+                x.VideoId,
+                x.SceneId,
+                x.Provider,
+                x.Operation,
+                x.Attempt
+            });
+            entity.HasOne(x => x.PriceVersion)
+                .WithMany(x => x.Usages)
+                .HasForeignKey(x => x.PriceVersionId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ApiPrice>(entity =>
+        {
+            entity.ToTable("ApiPrices");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Provider).HasMaxLength(80);
+            entity.Property(x => x.Model).HasMaxLength(160);
+            entity.Property(x => x.Operation).HasMaxLength(80);
+            entity.Property(x => x.Resolution).HasMaxLength(40);
+            entity.Property(x => x.Unit).HasMaxLength(80);
+            entity.Property(x => x.Currency).HasMaxLength(8);
+            entity.Property(x => x.SourceUrl).HasMaxLength(1_000);
+            entity.Property(x => x.Notes).HasMaxLength(2_000);
+            entity.Property(x => x.InputTokenPricePerMillion).HasPrecision(20, 8);
+            entity.Property(x => x.CachedInputTokenPricePerMillion).HasPrecision(20, 8);
+            entity.Property(x => x.OutputTokenPricePerMillion).HasPrecision(20, 8);
+            entity.Property(x => x.UnitPrice).HasPrecision(20, 8);
+            entity.Property(x => x.SubscriptionPrice).HasPrecision(20, 8);
+            entity.Property(x => x.IncludedUnits).HasPrecision(20, 8);
+            entity.Property(x => x.OverageUnitPrice).HasPrecision(20, 8);
+            entity.HasIndex(x => new
+            {
+                x.Provider,
+                x.Model,
+                x.Operation,
+                x.EffectiveFrom
+            });
         });
     }
 }

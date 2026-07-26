@@ -116,6 +116,43 @@ public sealed class AbandonedJobRecoveryTests
             issue);
     }
 
+    [Fact]
+    public void RenderReadinessExplainsHowToFixDurationMismatch()
+    {
+        var project = CreateReadyProject(
+            ProjectStatus.WaitingApproval,
+            SceneStatus.NeedsReview);
+        project.Scenes[0].AudioDurationSeconds = 10.5;
+        project.Scenes[0].VideoDurationSeconds = 8;
+
+        var issue = RenderReadiness.FindIssue(project.Scenes);
+
+        Assert.Equal(
+            "A cena 1 precisa de ajuste. A narração dura 10.5s, mas o vídeo " +
+            "dura 8.0s. Encurte a narração e gere o áudio novamente ou gere " +
+            "outro visual com duração suficiente.",
+            issue);
+    }
+
+    [Theory]
+    [InlineData(9.5, 8, false)]
+    [InlineData(9.6, 8, true)]
+    public void DurationReviewUsesConfiguredTolerance(
+        double audioDuration,
+        double videoDuration,
+        bool expected)
+    {
+        var scene = new Scene
+        {
+            AudioDurationSeconds = audioDuration,
+            VideoDurationSeconds = videoDuration
+        };
+
+        Assert.Equal(
+            expected,
+            RenderReadiness.NeedsDurationReview(scene));
+    }
+
     private static AbandonedJobRecoveryService CreateService(
         VideoMakerDbContext db) =>
         new(

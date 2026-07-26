@@ -37,6 +37,7 @@ public sealed record ProjectWorkspaceViewModel(
     bool CanUploadToYouTube,
     string? Script,
     ProviderDiagnostics Providers,
+    VideoCostSummary Costs,
     IReadOnlyList<SceneViewModel> Scenes,
     bool IsBusy,
     bool CanRender,

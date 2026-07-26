@@ -107,6 +107,70 @@
         <div><span>Imagem</span><strong>@Model.Providers.Image</strong></div>
     </section>
 
+    <section class="cost-summary" aria-label="Custos das APIs">
+        <div class="cost-summary-heading">
+            <div>
+                <span class="eyebrow">CUSTOS DAS APIS</span>
+                <h2>
+                    @Model.Costs.Currency
+                    @Model.Costs.EstimatedCost.ToString("0.0000")
+                    <small>estimado</small>
+                </h2>
+            </div>
+            <a href="/api/videos/@Model.Id/costs"
+               target="_blank"
+               rel="noopener noreferrer">
+                Ver detalhes JSON ↗
+            </a>
+        </div>
+        <div class="cost-metrics">
+            <div>
+                <span>Marginal</span>
+                <strong>@Model.Costs.Currency @Model.Costs.MarginalCost.ToString("0.0000")</strong>
+            </div>
+            <div>
+                <span>Alocado</span>
+                <strong>@Model.Costs.Currency @Model.Costs.AllocatedCost.ToString("0.0000")</strong>
+            </div>
+            <div>
+                <span>Reconciliado</span>
+                <strong>@Model.Costs.Currency @Model.Costs.ReconciledCost.ToString("0.0000")</strong>
+            </div>
+            <div>
+                <span>Chamadas</span>
+                <strong>@Model.Costs.Calls</strong>
+            </div>
+            <div>
+                <span>Falhas</span>
+                <strong>@Model.Costs.FailedCalls</strong>
+            </div>
+            <div>
+                <span>Regenerações</span>
+                <strong>@Model.Costs.Regenerations</strong>
+            </div>
+        </div>
+        @if (Model.Costs.Providers.Count > 0)
+        {
+            <div class="cost-providers">
+                @foreach (var provider in Model.Costs.Providers)
+                {
+                    <span>
+                        @provider.Provider:
+                        @Model.Costs.Currency @provider.EstimatedCost.ToString("0.0000")
+                        · @provider.Calls chamada(s)
+                    </span>
+                }
+            </div>
+        }
+        @if (Model.Costs.UnknownCostCalls > 0)
+        {
+            <p class="cost-warning">
+                @Model.Costs.UnknownCostCalls chamada(s) ainda sem preço configurado.
+                As medições permanecem registradas para cálculo ou reconciliação posterior.
+            </p>
+        }
+    </section>
+
     @if (!string.IsNullOrWhiteSpace(Model.LastError))
     {
         <div class="error-banner">
@@ -391,7 +455,20 @@
                                     </audio>
                                 }
 
-                                @if (!string.IsNullOrWhiteSpace(scene.ErrorMessage))
+                                @if (scene.Status == SceneStatus.NeedsReview)
+                                {
+                                    <div class="scene-review-guide" role="note">
+                                        <strong>Como corrigir</strong>
+                                        <p>
+                                            O áudio tem @DurationLabel(scene.AudioDurationSeconds)
+                                            e o vídeo tem @DurationLabel(scene.VideoDurationSeconds).
+                                            Encurte a narração em <b>Ajustar texto</b>, salve e
+                                            gere o <b>Áudio</b> novamente. Ou gere outro
+                                            <b>Visual</b> para buscar um vídeo mais longo.
+                                        </p>
+                                    </div>
+                                }
+                                else if (!string.IsNullOrWhiteSpace(scene.ErrorMessage))
                                 {
                                     <div class="scene-error">@scene.ErrorMessage</div>
                                 }
@@ -416,7 +493,15 @@
                                         ↻ <span>Visual</span>
                                     </button>
                                     <details>
-                                        <summary class="icon-button">✎ <span>Editar</span></summary>
+                                        <summary class="icon-button"
+                                                 aria-label="Editar cena @scene.Order">
+                                            ✎
+                                            <span>
+                                                @(scene.Status == SceneStatus.NeedsReview
+                                                    ? "Ajustar texto"
+                                                    : "Editar")
+                                            </span>
+                                        </summary>
                                         <form class="scene-edit-form"
                                               hx-put="/scene/@scene.Id"
                                               hx-swap="none"
@@ -432,13 +517,16 @@
                                             </label>
                                             <div class="form-row">
                                                 <label>
-                                                    Duração
+                                                    Duração planejada
                                                     <input name="durationSeconds"
                                                            type="number"
                                                            min="1"
                                                            max="60"
                                                            step="0.1"
                                                            value="@scene.DurationSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)" />
+                                                    <small class="field-hint">
+                                                        Atualizada pelo áudio gerado.
+                                                    </small>
                                                 </label>
                                                 <label>
                                                     Visual
@@ -483,7 +571,7 @@
         SceneStatus.AudioReady => "Áudio pronto",
         SceneStatus.VisualGenerating => "Gerando visual",
         SceneStatus.VisualReady => "Pronta",
-        SceneStatus.NeedsReview => "Revisar duração",
+        SceneStatus.NeedsReview => "Áudio maior que vídeo",
         SceneStatus.Approved => "Aprovada",
         _ => "Falhou"
     };
