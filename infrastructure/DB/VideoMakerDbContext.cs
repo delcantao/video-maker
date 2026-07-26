@@ -20,6 +20,11 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Title).HasMaxLength(160);
             entity.Property(x => x.OriginalQuestion).HasMaxLength(8_000);
+            entity.Property(x => x.ThumbnailPath).HasMaxLength(500);
+            entity.Property(x => x.ThumbnailBackgroundPath).HasMaxLength(500);
+            entity.Property(x => x.ThumbnailQuestion).HasMaxLength(300);
+            entity.Property(x => x.ThumbnailProvider).HasMaxLength(80);
+            entity.Property(x => x.ThumbnailModel).HasMaxLength(120);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
             entity.HasIndex(x => x.CreatedAt);
             entity.HasOne(x => x.Script)

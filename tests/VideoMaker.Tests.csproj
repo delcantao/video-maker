@@ -19,4 +19,10 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="../assets/fonts/bebas-neue/BebasNeue-Regular.ttf">
+      <Link>fonts/bebas-neue/BebasNeue-Regular.ttf</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
 </Project>

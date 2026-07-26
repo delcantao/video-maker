@@ -9,6 +9,10 @@ public interface ITextGenerationService
     Task<IReadOnlyList<GeneratedScene>> GenerateScenesAsync(
         SceneGenerationRequest request,
         CancellationToken cancellationToken);
+
+    Task<GeneratedThumbnailBrief> GenerateThumbnailBriefAsync(
+        ThumbnailBriefGenerationRequest request,
+        CancellationToken cancellationToken);
 }
 
 public sealed class ScriptGenerationRequest
@@ -36,6 +40,9 @@ public sealed class SceneGenerationRequest
     public string OriginalQuestion { get; set; } = "";
     public string Script { get; set; } = "";
     public int DesiredDurationSeconds { get; set; } = 60;
+    public int TargetSceneCount { get; set; } = 10;
+    public int MinSceneDurationSeconds { get; set; } = 5;
+    public int MaxSceneDurationSeconds { get; set; } = 8;
     public string VideoFormat { get; set; } = "16:9";
 }
 
@@ -47,6 +54,22 @@ public sealed class GeneratedScene
     public string VisualPrompt { get; set; } = "";
     public string Caption { get; set; } = "";
     public int SuggestedVideoDurationSeconds { get; set; }
+}
+
+public sealed class ThumbnailBriefGenerationRequest
+{
+    public string OriginalQuestion { get; set; } = "";
+    public string VideoTitle { get; set; } = "";
+    public string Script { get; set; } = "";
+    public IReadOnlyList<string> ScenePrompts { get; set; } = [];
+}
+
+public sealed class GeneratedThumbnailBrief
+{
+    public string Question { get; set; } = "";
+    public string Theme { get; set; } = "";
+    public IReadOnlyList<string> VisualElements { get; set; } = [];
+    public IReadOnlyList<string> HighlightedWords { get; set; } = [];
 }
 
 public interface ITextToSpeechService
@@ -108,6 +131,7 @@ public sealed class VideoGenerationResult
     public string Model { get; set; } = "";
     public string? ExternalJobId { get; set; }
     public int DurationSeconds { get; set; }
+    public StockMediaAsset? SourceAsset { get; set; }
 }
 
 public interface IImageGenerationService
@@ -122,6 +146,7 @@ public sealed class ImageGenerationRequest
     public Guid ProjectId { get; set; }
     public Guid SceneId { get; set; }
     public string Prompt { get; set; } = "";
+    public string AspectRatio { get; set; } = "16:9";
 }
 
 public sealed class ImageGenerationResult
@@ -129,6 +154,56 @@ public sealed class ImageGenerationResult
     public string ImageFilePath { get; set; } = "";
     public string Provider { get; set; } = "";
     public string Model { get; set; } = "";
+    public string? ExternalJobId { get; set; }
+    public StockMediaAsset? SourceAsset { get; set; }
+}
+
+public interface IThumbnailBackgroundGenerationService
+{
+    Task<ThumbnailBackgroundGenerationResult> GenerateAsync(
+        ThumbnailBackgroundGenerationRequest request,
+        CancellationToken cancellationToken);
+}
+
+public sealed class ThumbnailBackgroundGenerationRequest
+{
+    public string Prompt { get; set; } = "";
+    public int Width { get; set; } = 1280;
+    public int Height { get; set; } = 720;
+}
+
+public sealed class ThumbnailBackgroundGenerationResult
+{
+    public byte[] ImageBytes { get; set; } = [];
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string? ExternalRequestId { get; set; }
+}
+
+public interface IThumbnailGenerationService
+{
+    Task<ThumbnailGenerationResult> GenerateAsync(
+        ThumbnailGenerationRequest request,
+        CancellationToken cancellationToken);
+}
+
+public sealed class ThumbnailGenerationRequest
+{
+    public Guid ProjectId { get; set; }
+    public string OriginalQuestion { get; set; } = "";
+    public string VideoTitle { get; set; } = "";
+    public string Script { get; set; } = "";
+    public IReadOnlyList<string> ScenePrompts { get; set; } = [];
+}
+
+public sealed class ThumbnailGenerationResult
+{
+    public string ThumbnailFilePath { get; set; } = "";
+    public string BackgroundFilePath { get; set; } = "";
+    public string Question { get; set; } = "";
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string? ExternalRequestId { get; set; }
 }
 
 public interface IVideoRenderer

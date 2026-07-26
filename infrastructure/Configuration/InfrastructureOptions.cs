@@ -12,6 +12,32 @@ public sealed class FfmpegOptions
     public string ExecutablePath { get; set; } = "ffmpeg";
     public int Width { get; set; } = 1280;
     public int Height { get; set; } = 720;
+    public FfmpegTransitionOptions Transition { get; set; } = new();
+    public FfmpegImageMotionOptions ImageMotion { get; set; } = new();
+    public FfmpegBackgroundMusicOptions BackgroundMusic { get; set; } = new();
+}
+
+public sealed class FfmpegTransitionOptions
+{
+    public bool Enabled { get; set; } = true;
+    public string Type { get; set; } = "fade";
+    public double DurationSeconds { get; set; } = 0.6;
+}
+
+public sealed class FfmpegImageMotionOptions
+{
+    public bool Enabled { get; set; } = true;
+    public double ZoomPercent { get; set; } = 4;
+}
+
+public sealed class FfmpegBackgroundMusicOptions
+{
+    public bool Enabled { get; set; } = true;
+    public string Source { get; set; } = "GeneratedAmbient";
+    public string FilePath { get; set; } = "";
+    public List<string> Playlist { get; set; } = [];
+    public double Volume { get; set; } = 0.12;
+    public bool DuckingEnabled { get; set; } = true;
 }
 
 public sealed class WorkerOptions
@@ -22,4 +48,6 @@ public sealed class WorkerOptions
     public int MaxConcurrentSpeechJobs { get; set; } = 2;
     public int MaxConcurrentVideoJobs { get; set; } = 1;
     public int MaxAttempts { get; set; } = 3;
+    public int AbandonedJobTimeoutMinutes { get; set; } = 30;
+    public int AbandonedJobRecoveryIntervalSeconds { get; set; } = 60;
 }

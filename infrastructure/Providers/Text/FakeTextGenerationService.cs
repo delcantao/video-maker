@@ -46,11 +46,8 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
         CancellationToken cancellationToken)
     {
         await DelayAsync(cancellationToken);
-        var sentences = SentenceSeparator()
-            .Split(request.Script)
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => x.Trim())
-            .ToArray();
+        var durations = SceneDurationPlanner.Create(request);
+        var narrations = SplitNarration(request.Script, request.TargetSceneCount);
         var visualTypes = new[]
         {
             "title",
@@ -62,10 +59,8 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
             "title"
         };
 
-        return sentences.Select((narration, index) =>
+        return narrations.Select((narration, index) =>
         {
-            var words = WordSeparator().Split(narration).Count(x => x.Length > 0);
-            var duration = NormalizeSceneDuration(words / 2.4);
             return new GeneratedScene
             {
                 Order = index + 1,
@@ -76,9 +71,40 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
                     $"scene {index + 1}, clear subject, simple environment, natural motion, " +
                     "stable camera, soft studio lighting, clean editorial style, no text, no logos.",
                 Caption = CreateCaption(narration),
-                SuggestedVideoDurationSeconds = duration
+                SuggestedVideoDurationSeconds = durations[index]
             };
         }).ToArray();
+    }
+
+    public async Task<GeneratedThumbnailBrief> GenerateThumbnailBriefAsync(
+        ThumbnailBriefGenerationRequest request,
+        CancellationToken cancellationToken)
+    {
+        await DelayAsync(cancellationToken);
+        var topic = NormalizeQuestion(request.VideoTitle);
+        var words = WordSeparator()
+            .Split(topic)
+            .Where(word => word.Length > 0)
+            .Take(8)
+            .ToArray();
+        var compactTopic = string.Join(' ', words);
+        var highlighted = words
+            .OrderByDescending(word => word.Length)
+            .Take(2)
+            .ToArray();
+
+        return new GeneratedThumbnailBrief
+        {
+            Question = $"O que realmente explica {compactTopic}?",
+            Theme = topic,
+            VisualElements =
+            [
+                topic,
+                "profundidade cinematográfica",
+                "elementos educativos relacionados ao assunto"
+            ],
+            HighlightedWords = highlighted
+        };
     }
 
     private async Task DelayAsync(CancellationToken cancellationToken)
@@ -89,8 +115,34 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
         }
     }
 
-    private static int NormalizeSceneDuration(double seconds) =>
-        seconds <= 5 ? 4 : seconds <= 7 ? 6 : 8;
+    private static IReadOnlyList<string> SplitNarration(string script, int sceneCount)
+    {
+        if (sceneCount <= 0)
+        {
+            throw new ProviderException("A quantidade de cenas deve ser maior que zero.");
+        }
+
+        var words = WordSeparator()
+            .Split(script.Trim())
+            .Where(word => word.Length > 0)
+            .ToArray();
+        if (words.Length < sceneCount)
+        {
+            throw new ProviderException(
+                $"O roteiro precisa ter ao menos {sceneCount} palavras para gerar " +
+                $"{sceneCount} cenas.");
+        }
+
+        var scenes = new string[sceneCount];
+        for (var index = 0; index < sceneCount; index++)
+        {
+            var start = index * words.Length / sceneCount;
+            var end = (index + 1) * words.Length / sceneCount;
+            scenes[index] = string.Join(' ', words[start..end]);
+        }
+
+        return scenes;
+    }
 
     private static string CreateCaption(string narration)
     {
@@ -104,9 +156,6 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
         normalized = normalized.TrimEnd('?', '.', ' ');
         return normalized.Length <= 180 ? normalized : normalized[..180].TrimEnd() + "…";
     }
-
-    [GeneratedRegex(@"(?<=[.!?])\s+")]
-    private static partial Regex SentenceSeparator();
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WordSeparator();

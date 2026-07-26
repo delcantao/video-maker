@@ -26,11 +26,11 @@ public sealed class OpenAiTextGenerationService(
         "- Cada frase deve ser confortável de falar em voz alta.",
         "- Não use frases excessivamente longas.",
         "- Divida o conteúdo em cenas visualmente representáveis.",
-        "- Não invente fatos para deixar o roteiro mais interessante.", 
+        "- Não invente fatos para deixar o roteiro mais interessante.",
         "- Adapte profundidade, vocabulário e ritmo ao público informado.",
         "- Retorne estrutura consistente em JSON quando solicitado.",
     ];
-        
+
     public async Task<GeneratedScript> GenerateScriptAsync(
         ScriptGenerationRequest request,
         CancellationToken cancellationToken)
@@ -75,29 +75,36 @@ public sealed class OpenAiTextGenerationService(
         SceneGenerationRequest request,
         CancellationToken cancellationToken)
     {
+        var plannedDurations = SceneDurationPlanner.Create(request);
         var systemPrompt =
-            "Divida o roteiro em cenas educativas coerentes de aproximadamente 4 a 8 segundos. " +
+            $"Divida o roteiro em exatamente {request.TargetSceneCount} cenas educativas coerentes. " +
+            $"Cada cena deve durar entre {request.MinSceneDurationSeconds} e " +
+            $"{request.MaxSceneDurationSeconds} segundos. " +
             "Não crie uma cena para cada frase curta e não misture conceitos diferentes. " +
             "Narration e caption devem estar em português do Brasil. " +
             "VisualPrompt deve estar obrigatoriamente em inglês e descrever sujeito, ambiente, movimento, " +
             "câmera, iluminação e estilo. Nunca peça texto, letras, legendas, logos ou marcas na imagem. " +
-            "Use somente estes visual_type: ai_video, ai_image, diagram, title, stock_video. " +
-            "Para ai_video, suggested_video_duration_seconds deve ser 4, 6 ou 8.";
+            "Use somente estes visual_type: ai_video, ai_image, diagram, title, stock_video.";
         var userPrompt =
             $"Pergunta: {request.OriginalQuestion}\n" +
             $"Formato: {request.VideoFormat}\n" +
             $"Duração desejada: {request.DesiredDurationSeconds} segundos\n" +
+            $"Quantidade obrigatória: exatamente {request.TargetSceneCount} cenas\n" +
+            $"Duração por cena: de {request.MinSceneDurationSeconds} a " +
+            $"{request.MaxSceneDurationSeconds} segundos\n" +
             $"Roteiro completo:\n{request.Script}";
         var output = await SendStructuredAsync<ScenesOutput>(
             "generated_scenes",
-            CreateScenesSchema(),
+            CreateScenesSchema(request),
             systemPrompt,
             userPrompt,
             cancellationToken);
 
-        if (output.Scenes.Count == 0)
+        if (output.Scenes.Count != request.TargetSceneCount)
         {
-            throw new ProviderException("A OpenAI não retornou cenas para o roteiro.");
+            throw new ProviderException(
+                $"A OpenAI retornou {output.Scenes.Count} cenas; eram esperadas " +
+                $"{request.TargetSceneCount}.");
         }
 
         var allowedTypes = new HashSet<string>(
@@ -110,9 +117,6 @@ public sealed class OpenAiTextGenerationService(
                 var visualType = allowedTypes.Contains(scene.VisualType)
                     ? scene.VisualType.ToLowerInvariant()
                     : "ai_image";
-                var duration = visualType == "ai_video"
-                    ? VideoDuration.NormalizeForVeo(scene.SuggestedVideoDurationSeconds)
-                    : Math.Clamp(scene.SuggestedVideoDurationSeconds, 4, 8);
                 return new GeneratedScene
                 {
                     Order = index + 1,
@@ -120,10 +124,66 @@ public sealed class OpenAiTextGenerationService(
                     VisualType = visualType,
                     VisualPrompt = scene.VisualPrompt.Trim(),
                     Caption = scene.Caption.Trim(),
-                    SuggestedVideoDurationSeconds = duration
+                    SuggestedVideoDurationSeconds = plannedDurations[index]
                 };
             })
             .ToArray();
+    }
+
+    public async Task<GeneratedThumbnailBrief> GenerateThumbnailBriefAsync(
+        ThumbnailBriefGenerationRequest request,
+        CancellationToken cancellationToken)
+    {
+        var systemPrompt =
+            "Você é um editor de thumbnails educativas. Crie uma pergunta curta, " +
+            "curiosa e fiel ao conteúdo, capaz de despertar vontade de clicar sem fazer " +
+            "promessas enganosas. Não copie literalmente a pergunta original. " +
+            "Use português do Brasil, preserve acentos e pontuação e limite a pergunta " +
+            "a no máximo 12 palavras. Identifique também o tema visual, de 3 a 6 elementos " +
+            "concretos para o fundo e de 1 a 3 palavras da própria pergunta que merecem destaque. " +
+            "Cada item de highlighted_words deve aparecer exatamente na pergunta.";
+        var scenePrompts = request.ScenePrompts.Count == 0
+            ? "nenhum"
+            : string.Join("\n- ", request.ScenePrompts.Take(10));
+        var userPrompt =
+            $"Pergunta original: {request.OriginalQuestion}\n" +
+            $"Título do vídeo: {request.VideoTitle}\n" +
+            $"Roteiro completo:\n{request.Script}\n" +
+            $"Prompts visuais das cenas:\n- {scenePrompts}";
+
+        var output = await SendStructuredAsync<ThumbnailBriefOutput>(
+            "thumbnail_brief",
+            CreateThumbnailBriefSchema(),
+            systemPrompt,
+            userPrompt,
+            cancellationToken);
+        var question = output.Question.Trim();
+        if (string.IsNullOrWhiteSpace(question) || question.Length > 120)
+        {
+            throw new ProviderException(
+                "A OpenAI não retornou uma pergunta curta válida para a thumbnail.");
+        }
+
+        var highlightedWords = output.HighlightedWords
+            .Select(word => word.Trim())
+            .Where(word =>
+                word.Length > 0 &&
+                question.Contains(word, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(3)
+            .ToArray();
+
+        return new GeneratedThumbnailBrief
+        {
+            Question = question,
+            Theme = output.Theme.Trim(),
+            VisualElements = output.VisualElements
+                .Select(element => element.Trim())
+                .Where(element => element.Length > 0)
+                .Take(6)
+                .ToArray(),
+            HighlightedWords = highlightedWords
+        };
     }
 
     private async Task<T> SendStructuredAsync<T>(
@@ -256,7 +316,7 @@ public sealed class OpenAiTextGenerationService(
         additionalProperties = false
     };
 
-    private static object CreateScenesSchema() => new
+    private static object CreateScenesSchema(SceneGenerationRequest request) => new
     {
         type = "object",
         properties = new
@@ -264,6 +324,8 @@ public sealed class OpenAiTextGenerationService(
             scenes = new
             {
                 type = "array",
+                minItems = request.TargetSceneCount,
+                maxItems = request.TargetSceneCount,
                 items = new
                 {
                     type = "object",
@@ -281,8 +343,8 @@ public sealed class OpenAiTextGenerationService(
                         suggested_video_duration_seconds = new
                         {
                             type = "integer",
-                            minimum = 4,
-                            maximum = 8
+                            minimum = request.MinSceneDurationSeconds,
+                            maximum = request.MaxSceneDurationSeconds
                         }
                     },
                     required = new[]
@@ -302,6 +364,38 @@ public sealed class OpenAiTextGenerationService(
         additionalProperties = false
     };
 
+    private static object CreateThumbnailBriefSchema() => new
+    {
+        type = "object",
+        properties = new
+        {
+            question = new { type = "string" },
+            theme = new { type = "string" },
+            visual_elements = new
+            {
+                type = "array",
+                minItems = 3,
+                maxItems = 6,
+                items = new { type = "string" }
+            },
+            highlighted_words = new
+            {
+                type = "array",
+                minItems = 1,
+                maxItems = 3,
+                items = new { type = "string" }
+            }
+        },
+        required = new[]
+        {
+            "question",
+            "theme",
+            "visual_elements",
+            "highlighted_words"
+        },
+        additionalProperties = false
+    };
+
     private sealed class ScriptOutput
     {
         public string Title { get; set; } = "";
@@ -316,6 +410,18 @@ public sealed class OpenAiTextGenerationService(
     private sealed class ScenesOutput
     {
         public List<SceneOutput> Scenes { get; set; } = [];
+    }
+
+    private sealed class ThumbnailBriefOutput
+    {
+        public string Question { get; set; } = "";
+        public string Theme { get; set; } = "";
+
+        [JsonPropertyName("visual_elements")]
+        public List<string> VisualElements { get; set; } = [];
+
+        [JsonPropertyName("highlighted_words")]
+        public List<string> HighlightedWords { get; set; } = [];
     }
 
     private sealed class SceneOutput

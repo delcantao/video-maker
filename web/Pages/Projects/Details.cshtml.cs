@@ -61,8 +61,11 @@ public sealed class DetailsModel(
             return null;
         }
 
-        var isBusy = project.Jobs.Any(
-            x => x.Status is JobStatus.Pending or JobStatus.Running);
+        var activeJobs = project.Jobs
+            .Where(job => job.Status is JobStatus.Pending or JobStatus.Running)
+            .OrderBy(job => job.CreatedAt)
+            .ToArray();
+        var isBusy = activeJobs.Length > 0;
         var scenes = project.Scenes.Select(scene =>
         {
             var visual = scene.Assets
@@ -100,13 +103,10 @@ public sealed class DetailsModel(
                 scene.ErrorMessage,
                 scene.AttemptCount);
         }).ToArray();
-        var canRender = scenes.Length > 0 &&
-                        !isBusy &&
-                        scenes.All(x =>
-                            x.AudioPath is not null &&
-                            x.VisualPath is not null &&
-                            x.Status != SceneStatus.NeedsReview &&
-                            x.Status != SceneStatus.Failed);
+        var renderBlockReason = isBusy
+            ? ActiveJobsMessage(activeJobs)
+            : RenderReadiness.FindIssue(project.Scenes);
+        var canRender = renderBlockReason is null;
 
         return new ProjectWorkspaceViewModel(
             project.Id,
@@ -114,13 +114,19 @@ public sealed class DetailsModel(
             project.OriginalQuestion,
             project.Status,
             project.ProgressPercent,
+            project.UpdatedAt,
             project.LastError,
             project.FinalVideoPath,
+            project.ThumbnailPath,
+            project.ThumbnailQuestion,
+            project.ThumbnailProvider,
+            project.ThumbnailModel,
             project.Script?.FullText,
             providerDiagnostics,
             scenes,
             isBusy,
-            canRender);
+            canRender,
+            renderBlockReason);
     }
 
     private static StockMediaAsset? ReadSourceMetadata(string? json)
@@ -141,4 +147,32 @@ public sealed class DetailsModel(
             return null;
         }
     }
+
+    private static string ActiveJobsMessage(IReadOnlyCollection<ProjectJob> jobs)
+    {
+        if (jobs.Count == 1)
+        {
+            var job = jobs.Single();
+            var state = job.Status == JobStatus.Running
+                ? "está em processamento"
+                : "está aguardando o worker";
+            return $"A tarefa “{JobLabel(job.Type)}” {state}.";
+        }
+
+        return $"Há {jobs.Count} tarefas aguardando ou em processamento.";
+    }
+
+    private static string JobLabel(JobType type) => type switch
+    {
+        JobType.GenerateDraft => "gerar todo o projeto",
+        JobType.GenerateScript => "gerar roteiro",
+        JobType.GenerateScenes => "gerar cenas",
+        JobType.GenerateAudio => "gerar áudios",
+        JobType.GenerateAssets => "gerar visuais",
+        JobType.GenerateThumbnail => "gerar thumbnail",
+        JobType.Render => "renderizar vídeo",
+        JobType.RegenerateSceneAudio => "regenerar áudio",
+        JobType.RegenerateSceneVisual => "regenerar visual",
+        _ => "regenerar cena"
+    };
 }

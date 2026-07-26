@@ -560,7 +560,19 @@ input::placeholder {
 .workspace-actions {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 8px;
+}
+
+.render-block-reason {
+    flex-basis: 100%;
+    max-width: 430px;
+    margin-top: 2px;
+    color: #e7bd78;
+    font-size: .7rem;
+    line-height: 1.4;
+    text-align: right;
 }
 
 .large-progress {
@@ -618,6 +630,71 @@ input::placeholder {
     color: #ffc1c8;
     background: rgba(255, 125, 141, .08);
     font-size: .82rem;
+}
+
+.thumbnail-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(280px, .55fr);
+    gap: 24px;
+    align-items: center;
+    margin-bottom: 24px;
+    padding: 20px;
+    border: 1px solid rgba(156, 124, 255, .25);
+    border-radius: 20px;
+    background: linear-gradient(135deg, rgba(156, 124, 255, .07), rgba(78, 215, 208, .025));
+}
+
+.thumbnail-preview {
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    border-radius: 14px;
+    background: #08090d;
+    box-shadow: 0 16px 45px rgba(0, 0, 0, .32);
+}
+
+.thumbnail-preview img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.thumbnail-copy h2 {
+    margin: 9px 0;
+    font-size: 1.65rem;
+    line-height: 1.12;
+}
+
+.thumbnail-copy p,
+.thumbnail-empty p {
+    margin: 0;
+    color: var(--muted);
+    font-size: .82rem;
+    line-height: 1.55;
+}
+
+.thumbnail-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 20px;
+}
+
+.thumbnail-empty {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 24px;
+    padding: 20px 22px;
+    border: 1px dashed var(--line-bright);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, .018);
+}
+
+.thumbnail-empty h2 {
+    margin: 7px 0 4px;
+    font-size: 1.25rem;
 }
 
 .final-video {
@@ -1086,6 +1163,10 @@ summary::-webkit-details-marker {
     .final-video {
         grid-template-columns: 1fr;
     }
+
+    .thumbnail-result {
+        grid-template-columns: 1fr;
+    }
 }
 
 @media (max-width: 700px) {
@@ -1135,6 +1216,17 @@ summary::-webkit-details-marker {
     .workspace-actions {
         display: grid;
         grid-template-columns: 1fr 1fr;
+    }
+
+    .thumbnail-empty {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .render-block-reason {
+        grid-column: 1 / -1;
+        max-width: none;
+        text-align: left;
     }
 
     .provider-diagnostics {

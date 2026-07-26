@@ -41,6 +41,9 @@ public static class ApiEndpoints
         endpoints.MapPost("/projects/{id:guid}/generate-draft",
             (Guid id, VideoMakerDbContext db, CancellationToken token) =>
                 QueueProjectJobAsync(id, JobType.GenerateDraft, db, token));
+        endpoints.MapPost("/projects/{id:guid}/generate-thumbnail",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueProjectJobAsync(id, JobType.GenerateThumbnail, db, token));
         endpoints.MapPost("/projects/{id:guid}/render",
             (Guid id, VideoMakerDbContext db, CancellationToken token) =>
                 QueueProjectJobAsync(id, JobType.Render, db, token));
@@ -172,6 +175,11 @@ public static class ApiEndpoints
             Status = project.Status.ToString(),
             project.ProgressPercent,
             project.FinalVideoPath,
+            project.ThumbnailPath,
+            project.ThumbnailBackgroundPath,
+            project.ThumbnailQuestion,
+            project.ThumbnailProvider,
+            project.ThumbnailModel,
             project.LastError,
             Script = project.Script?.FullText,
             ScriptDetails = project.Script is null
@@ -251,7 +259,7 @@ public static class ApiEndpoints
                 .Include(x => x.Assets)
                 .Where(x => x.ProjectId == projectId)
                 .ToListAsync(cancellationToken);
-            var issue = FindRenderIssue(scenes);
+            var issue = RenderReadiness.FindIssue(scenes);
             if (issue is not null)
             {
                 return Results.Conflict(new { error = issue });
@@ -275,7 +283,7 @@ public static class ApiEndpoints
         project.Status = type == JobType.Render
             ? ProjectStatus.Rendering
             : ProjectStatus.Generating;
-        if (type != JobType.Render)
+        if (type is not JobType.Render and not JobType.GenerateThumbnail)
         {
             project.FinalVideoPath = null;
         }
@@ -506,39 +514,6 @@ public static class ApiEndpoints
         {
             return null;
         }
-    }
-
-    private static string? FindRenderIssue(IReadOnlyList<Scene> scenes)
-    {
-        if (scenes.Count == 0)
-        {
-            return "O projeto ainda não possui cenas.";
-        }
-
-        foreach (var scene in scenes.OrderBy(x => x.Order))
-        {
-            if (scene.Status == SceneStatus.NeedsReview)
-            {
-                return $"A cena {scene.Order} precisa de revisão.";
-            }
-
-            if (!scene.Assets.Any(x => x.Type == AssetType.Audio))
-            {
-                return $"Gere novamente a narração da cena {scene.Order}.";
-            }
-
-            if (!scene.Assets.Any(x => x.Type == AssetType.Subtitle))
-            {
-                return $"Gere novamente a narração da cena {scene.Order} para criar a legenda.";
-            }
-
-            if (!scene.Assets.Any(x => x.Type is AssetType.Image or AssetType.Video))
-            {
-                return $"Gere novamente o visual da cena {scene.Order}.";
-            }
-        }
-
-        return null;
     }
 
     private static void DeleteAssetFiles(

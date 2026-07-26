@@ -18,6 +18,11 @@
         </div>
         <div class="workspace-actions">
             <button class="secondary-button"
+                    type="button"
+                    onclick="htmx.trigger('#workspace', 'refresh')">
+                Atualizar agora
+            </button>
+            <button class="secondary-button"
                     hx-post="/projects/@Model.Id/generate-draft"
                     hx-swap="none"
                     hx-disabled-elt="this"
@@ -29,9 +34,16 @@
                     hx-swap="none"
                     hx-disabled-elt="this"
                     hx-on::after-request="htmx.trigger('#workspace', 'refresh')"
+                    title="@Model.RenderBlockReason"
                     disabled="@(!Model.CanRender)">
                 @(Model.Status == ProjectStatus.Rendering ? "Renderizando…" : "Renderizar vídeo")
             </button>
+            @if (!string.IsNullOrWhiteSpace(Model.RenderBlockReason))
+            {
+                <span class="render-block-reason" role="status">
+                    @Model.RenderBlockReason
+                </span>
+            }
         </div>
     </header>
 
@@ -52,6 +64,55 @@
             <strong>O pipeline parou nesta etapa.</strong>
             <span>@Model.LastError</span>
         </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Model.ThumbnailPath))
+    {
+        <section class="thumbnail-result">
+            <div class="thumbnail-preview">
+                <img src="/media/@Model.ThumbnailPath?v=@Model.UpdatedAt.ToUnixTimeMilliseconds()"
+                     alt="Thumbnail: @Model.ThumbnailQuestion" />
+            </div>
+            <div class="thumbnail-copy">
+                <span class="eyebrow">THUMBNAIL</span>
+                <h2>@Model.ThumbnailQuestion</h2>
+                <p>
+                    Fundo gerado por @ProviderLabel(Model.ThumbnailProvider, Model.ThumbnailModel)
+                    e tipografia composta localmente.
+                </p>
+                <div class="thumbnail-actions">
+                    <a class="primary-button"
+                       href="/media/@Model.ThumbnailPath"
+                       download="thumbnail.png">
+                        Download PNG ↓
+                    </a>
+                    <button class="secondary-button"
+                            hx-post="/projects/@Model.Id/generate-thumbnail"
+                            hx-swap="none"
+                            hx-disabled-elt="this"
+                            hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                        Gerar outra
+                    </button>
+                </div>
+            </div>
+        </section>
+    }
+    else if (!string.IsNullOrWhiteSpace(Model.Script))
+    {
+        <section class="thumbnail-empty">
+            <div>
+                <span class="eyebrow">THUMBNAIL</span>
+                <h2>Crie uma capa para este vídeo</h2>
+                <p>A IA gera o fundo e uma pergunta curta; o título é aplicado pelo sistema.</p>
+            </div>
+            <button class="secondary-button"
+                    hx-post="/projects/@Model.Id/generate-thumbnail"
+                    hx-swap="none"
+                    hx-disabled-elt="this"
+                    hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                Gerar thumbnail
+            </button>
+        </section>
     }
 
     @if (!string.IsNullOrWhiteSpace(Model.FinalVideoPath))

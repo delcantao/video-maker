@@ -12,7 +12,7 @@ namespace VideoMaker.Tests;
 public sealed class FakeProviderTests
 {
     [Fact]
-    public async Task FakeTextIsDeterministicAndCreatesAtLeastThreeScenes()
+    public async Task FakeTextIsDeterministicAndCreatesConfiguredScenes()
     {
         var options = Options.Create(FakeOptions());
         var service = new FakeTextGenerationService(options);
@@ -27,15 +27,20 @@ public sealed class FakeProviderTests
             new SceneGenerationRequest
             {
                 OriginalQuestion = request.OriginalQuestion,
-                Script = first.FullNarration
+                Script = first.FullNarration,
+                DesiredDurationSeconds = 60,
+                TargetSceneCount = 10,
+                MinSceneDurationSeconds = 5,
+                MaxSceneDurationSeconds = 8
             },
             CancellationToken.None);
 
         Assert.Equal(first.FullNarration, second.FullNarration);
-        Assert.True(scenes.Count >= 3);
+        Assert.Equal(10, scenes.Count);
+        Assert.Equal(60, scenes.Sum(scene => scene.SuggestedVideoDurationSeconds));
         Assert.All(scenes, scene =>
         {
-            Assert.True(scene.SuggestedVideoDurationSeconds is 4 or 6 or 8);
+            Assert.InRange(scene.SuggestedVideoDurationSeconds, 5, 8);
             Assert.Contains("no text", scene.VisualPrompt, StringComparison.OrdinalIgnoreCase);
         });
     }
@@ -117,9 +122,18 @@ public sealed class FakeProviderTests
             new FfmpegVideoRenderer(
                 environment.Storage,
                 environment.FfmpegOptions,
+                new BackgroundMusicPlaylistSelector(),
                 NullLogger<FfmpegVideoRenderer>.Instance),
+            new ThumbnailGenerationService(
+                new FakeTextGenerationService(environment.AiOptions),
+                new FakeThumbnailBackgroundGenerationService(environment.AiOptions),
+                new ThumbnailComposer(environment.ThumbnailOptions.Value),
+                environment.Storage,
+                environment.ThumbnailOptions),
             environment.Storage,
-            environment.AiOptions);
+            environment.AiOptions,
+            environment.SceneGenerationOptions,
+            environment.ThumbnailOptions);
 
         await pipeline.ExecuteAsync(
             new ProjectJob
@@ -145,7 +159,8 @@ public sealed class FakeProviderTests
         Assert.Equal(ProjectStatus.Completed, completed.Status);
         Assert.Equal(100, completed.ProgressPercent);
         Assert.NotNull(completed.Script);
-        Assert.True(completed.Scenes.Count >= 3);
+        Assert.Equal(10, completed.Scenes.Count);
+        Assert.Equal(60, completed.Scenes.Sum(scene => scene.DurationSeconds));
         Assert.All(completed.Scenes, scene =>
         {
             Assert.NotNull(scene.AudioDurationSeconds);
@@ -159,6 +174,14 @@ public sealed class FakeProviderTests
         var finalPath = environment.Storage.GetAbsolutePath(completed.FinalVideoPath);
         var finalHeader = await ReadPrefixAsync(finalPath, 12);
         Assert.Equal("ftyp", System.Text.Encoding.ASCII.GetString(finalHeader, 4, 4));
+        Assert.False(string.IsNullOrWhiteSpace(completed.ThumbnailPath));
+        Assert.False(string.IsNullOrWhiteSpace(completed.ThumbnailQuestion));
+        var thumbnailPath = environment.Storage.GetAbsolutePath(
+            completed.ThumbnailPath);
+        using var thumbnail =
+            await SixLabors.ImageSharp.Image.LoadAsync(thumbnailPath);
+        Assert.Equal(1280, thumbnail.Width);
+        Assert.Equal(720, thumbnail.Height);
     }
 
     private static AiProviderOptions FakeOptions() => new()
@@ -189,18 +212,33 @@ public sealed class FakeProviderTests
         public TestEnvironment()
         {
             AiOptions = Options.Create(FakeOptions());
+            SceneGenerationOptions = Options.Create(new SceneGenerationOptions());
             FfmpegOptions = Options.Create(new FfmpegOptions
             {
                 ExecutablePath = "ffmpeg",
                 Width = 640,
                 Height = 360
             });
+            ThumbnailOptions = Options.Create(new ThumbnailOptions
+            {
+                FontPath = Path.Combine(
+                    AppContext.BaseDirectory,
+                    "fonts",
+                    "bebas-neue",
+                    "BebasNeue-Regular.ttf"),
+                Background = new ThumbnailBackgroundOptions
+                {
+                    Provider = "Fake"
+                }
+            });
             Storage = new LocalFileStorage(
                 Options.Create(new AssetStorageOptions { RootPath = _rootPath }));
         }
 
         public IOptions<AiProviderOptions> AiOptions { get; }
+        public IOptions<SceneGenerationOptions> SceneGenerationOptions { get; }
         public IOptions<FfmpegOptions> FfmpegOptions { get; }
+        public IOptions<ThumbnailOptions> ThumbnailOptions { get; }
         public LocalFileStorage Storage { get; }
 
         public void Dispose()

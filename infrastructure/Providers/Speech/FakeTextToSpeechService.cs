@@ -21,7 +21,9 @@ public sealed class FakeTextToSpeechService(
             [' ', '\r', '\n', '\t'],
             StringSplitOptions.RemoveEmptyEntries);
         var calculatedDuration = Math.Clamp(words.Length / 2.4, 4, 8);
-        var duration = Math.Round(calculatedDuration, 3);
+        var duration = request.TargetDurationSeconds > 0
+            ? request.TargetDurationSeconds
+            : Math.Round(calculatedDuration, 3);
         var audioRelativePath = storage.GetSceneFile(
             request.ProjectId,
             request.SceneId,

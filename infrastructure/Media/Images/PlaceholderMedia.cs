@@ -13,13 +13,27 @@ internal static class PlaceholderMedia
         string prompt,
         CancellationToken cancellationToken)
     {
-        const int width = 960;
-        const int height = 540;
+        var imageBytes = await CreateImageBytesAsync(
+            prompt,
+            960,
+            540,
+            cancellationToken);
+        await File.WriteAllBytesAsync(path, imageBytes, cancellationToken);
+    }
+
+    public static async Task<byte[]> CreateImageBytesAsync(
+        string prompt,
+        int width,
+        int height,
+        CancellationToken cancellationToken)
+    {
         var palette = CreatePalette(prompt);
 
         using var image = new Image<Rgba32>(width, height);
         PaintFrame(image, palette, 0);
-        await image.SaveAsPngAsync(path, cancellationToken);
+        await using var output = new MemoryStream();
+        await image.SaveAsPngAsync(output, cancellationToken);
+        return output.ToArray();
     }
 
     public static async Task CreateAnimatedGifAsync(

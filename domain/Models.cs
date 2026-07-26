@@ -8,6 +8,11 @@ public sealed class VideoProject
     public ProjectStatus Status { get; set; } = ProjectStatus.Draft;
     public int ProgressPercent { get; set; }
     public string? FinalVideoPath { get; set; }
+    public string? ThumbnailPath { get; set; }
+    public string? ThumbnailBackgroundPath { get; set; }
+    public string? ThumbnailQuestion { get; set; }
+    public string? ThumbnailProvider { get; set; }
+    public string? ThumbnailModel { get; set; }
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -130,6 +135,7 @@ public enum JobType
     GenerateScenes,
     GenerateAudio,
     GenerateAssets,
+    GenerateThumbnail,
     Render,
     RegenerateScene,
     RegenerateSceneAudio,

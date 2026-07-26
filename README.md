@@ -53,6 +53,169 @@ A configuração Fake equivalente é:
 Os Fakes geram WAV e MP4 válidos, além de PNG, SRT e alinhamento JSON. O atraso
 simulado é configurado por `AiProviders__Fake__DelayMilliseconds`.
 
+## Quantidade e duração das cenas
+
+O planejamento é configurado na seção `SceneGeneration`, presente no
+`appsettings.json` do site e do worker:
+
+```json
+{
+  "SceneGeneration": {
+    "DesiredProjectDurationSeconds": 60,
+    "TargetSceneCount": 10,
+    "MinSceneDurationSeconds": 5,
+    "MaxSceneDurationSeconds": 8
+  }
+}
+```
+
+O Fake e a OpenAI geram exatamente `TargetSceneCount` cenas. As durações
+planejadas são distribuídas entre os limites configurados e somam
+`DesiredProjectDurationSeconds`. A combinação precisa ser possível; por
+exemplo, 10 cenas de 5 a 8 segundos aceitam uma duração total entre 50 e 80
+segundos. Uma configuração incoerente impede a aplicação de iniciar e informa
+qual campo deve ser corrigido.
+
+Em Docker ou `.env`, use:
+
+```text
+SceneGeneration__DesiredProjectDurationSeconds=60
+SceneGeneration__TargetSceneCount=10
+SceneGeneration__MinSceneDurationSeconds=5
+SceneGeneration__MaxSceneDurationSeconds=8
+```
+
+Esses valores controlam o planejamento. Depois que a narração é sintetizada, a
+duração real do áudio passa a ser a duração efetiva da cena para evitar cortes.
+Se o Google Veo for reativado, o próprio adaptador ainda normaliza seus vídeos
+para as durações aceitas pelo provedor (4, 6 ou 8 segundos).
+
+## Transições e movimento visual
+
+O render final usa uma transição real entre as cenas, sem sobrepor as
+narrações. O padrão é um `fade` de 0,6 segundo. Imagens estáticas recebem um
+zoom suave alternado de aproximação e afastamento; a primeira cena entra com
+fade-in e a última termina com fade-out.
+
+```json
+{
+  "Ffmpeg": {
+    "Transition": {
+      "Enabled": true,
+      "Type": "fade",
+      "DurationSeconds": 0.6
+    },
+    "ImageMotion": {
+      "Enabled": true,
+      "ZoomPercent": 4
+    }
+  }
+}
+```
+
+Em Docker ou `.env`:
+
+```text
+Ffmpeg__Transition__Enabled=true
+Ffmpeg__Transition__Type=fade
+Ffmpeg__Transition__DurationSeconds=0.6
+Ffmpeg__ImageMotion__Enabled=true
+Ffmpeg__ImageMotion__ZoomPercent=4
+```
+
+Também estão disponíveis `fadeblack`, `fadewhite`, `dissolve`, `smoothleft`,
+`smoothright`, `smoothup` e `smoothdown`. A duração aceita vai até 2 segundos
+e é automaticamente reduzida quando houver uma cena muito curta.
+
+## Música de fundo
+
+O render usa por padrão uma playlist local com duas faixas lo-fi do Pixabay.
+Cada nova renderização escolhe a próxima faixa em rodízio. A música é repetida
+quando necessário, cortada no final do vídeo e recebe fade de entrada e saída.
+O volume fica em 12% e o `ducking` reduz automaticamente a trilha durante a
+narração.
+
+```json
+{
+  "Ffmpeg": {
+    "BackgroundMusic": {
+      "Enabled": true,
+      "Source": "Playlist",
+      "FilePath": "",
+      "Playlist": [
+        "music/leberch-lo-fi-chill-524418.mp3",
+        "music/leberch-calm-lo-fi-524696.mp3"
+      ],
+      "Volume": 0.12,
+      "DuckingEnabled": true
+    }
+  }
+}
+```
+
+As faixas ficam em `assets/music` no repositório e são empacotadas em
+`music/` na publicação do worker. Se nenhuma delas estiver disponível, o
+renderizador usa automaticamente a trilha ambiente sintética como fallback.
+
+Para usar um MP3, WAV ou outro áudio próprio, coloque o arquivo dentro do
+`AssetStorage:RootPath` e configure um caminho relativo:
+
+```text
+Ffmpeg__BackgroundMusic__Source=File
+Ffmpeg__BackgroundMusic__FilePath=music/minha-trilha.mp3
+```
+
+O arquivo é repetido quando for menor que o vídeo e cortado exatamente no final.
+Para voltar à trilha sintética, use
+`Ffmpeg__BackgroundMusic__Source=GeneratedAmbient`.
+Para desativar a música, use
+`Ffmpeg__BackgroundMusic__Enabled=false`.
+
+## Thumbnails
+
+O fluxo completo gera uma thumbnail 1280×720 depois do roteiro e das cenas:
+
+1. o provedor de texto cria uma pergunta curta e seleciona palavras para destaque;
+2. `IThumbnailBackgroundGenerationService` gera somente o fundo;
+3. `ThumbnailComposer` redimensiona o fundo e aplica a pergunta localmente;
+4. o PNG final e o fundo sem texto são salvos na pasta do projeto.
+
+O provedor inicial usa a Image API da OpenAI com `gpt-image-2`. O texto é
+composto com ImageSharp.Drawing em até quatro linhas, centralizado, com tamanho
+automático, margens seguras, contorno, sombra e palavras destacadas.
+
+```json
+{
+  "Thumbnail": {
+    "Enabled": true,
+    "Width": 1280,
+    "Height": 720,
+    "FontPath": "fonts/bebas-neue/BebasNeue-Regular.ttf",
+    "SafeMarginHorizontal": 96,
+    "SafeMarginVertical": 64,
+    "MaxLines": 4,
+    "MaxFontSize": 126,
+    "MinFontSize": 48,
+    "TextColor": "#FFFFFF",
+    "HighlightColor": "#FFD54A",
+    "OutlineColor": "#090A0F",
+    "Background": {
+      "Provider": "OpenAI",
+      "Model": "gpt-image-2",
+      "ApiKey": "",
+      "Quality": "medium"
+    }
+  }
+}
+```
+
+Se `Thumbnail:Background:ApiKey` ficar vazio, o serviço reutiliza
+`AiProviders:Text:ApiKey`. Para substituir a fonte, informe o caminho absoluto
+ou relativo ao diretório publicado de qualquer `.ttf` ou `.otf`. A fonte padrão
+é Bebas Neue, distribuída sob SIL Open Font License em `assets/fonts`.
+
+Use `Thumbnail__Background__Provider=Fake` para testes sem chamadas externas.
+
 ## Configurar provedores reais
 
 Copie `.env.example` para `.env`, preencha somente os provedores que deseja
@@ -130,25 +293,40 @@ services:
 Não coloque o JSON da conta de serviço em `appsettings.json`, `.env`, logs ou
 no repositório.
 
-O Veo é usado somente em cenas `ai_video`. Durações são normalizadas para 4, 6
-ou 8 segundos. Cenas `ai_image`, `diagram`, `title` e `stock_video` continuam
-usando seus respectivos fluxos de imagem ou banco de mídia. O worker inicia a
-operação, consulta o status e baixa o MP4; o navegador apenas acompanha o
+Quando `AiProviders__Video__Provider=GoogleVeo`, o Veo é usado somente em cenas
+`ai_video`. Durações são normalizadas para 4, 6 ou 8 segundos. O worker inicia
+a operação, consulta o status e baixa o MP4; o navegador apenas acompanha o
 estado pelo HTMX.
 
 ## Banco de mídia — Pexels e Pixabay
 
 Cenas `stock_video` pesquisam primeiro no Pexels e usam Pixabay como fallback.
-Se nenhum vídeo for encontrado e `FallbackToImage` estiver ativo, a mesma
-ordem é repetida para imagens.
+Os tipos `ai_video` e `ai_image` também usam o banco de mídia quando seus
+provedores visuais estão configurados como `StockMedia`, que é o padrão atual:
 
-O padrão continua seguro para desenvolvimento:
+```text
+AiProviders__Video__Provider=StockMedia
+AiProviders__Image__Provider=StockMedia
+```
+
+Nesse modo, `ai_video` exige um vídeo real. `ai_image`, `diagram` e `title`
+usam imagens reais do banco, eliminando placeholders do fluxo configurado como
+`StockMedia`. Os provedores de IA não foram removidos: para voltar ao Veo no
+futuro, altere somente
+`AiProviders__Video__Provider=GoogleVeo` e configure suas credenciais.
+
+Para desenvolvimento offline, use:
 
 ```text
 StockMedia__Mode=Fake
 ```
 
-Nesse modo nenhuma API externa é chamada. Para ativar as buscas reais:
+Nesse modo nenhuma API externa é chamada. O adaptador visual de vídeo requer
+`StockMedia__Mode=Real`; portanto, em desenvolvimento totalmente Fake, configure
+também `AiProviders__Video__Provider=Fake` e
+`AiProviders__Image__Provider=Fake`.
+
+O padrão atual usa as buscas reais:
 
 ```text
 StockMedia__Mode=Real
@@ -235,6 +413,33 @@ AiProviders__Video__Resolution
 AiProviders__Video__GenerateAudio
 AiProviders__Video__PollIntervalSeconds
 AiProviders__Video__TimeoutMinutes
+AiProviders__Image__Provider
+
+SceneGeneration__DesiredProjectDurationSeconds
+SceneGeneration__TargetSceneCount
+SceneGeneration__MinSceneDurationSeconds
+SceneGeneration__MaxSceneDurationSeconds
+
+Thumbnail__Enabled
+Thumbnail__Width
+Thumbnail__Height
+Thumbnail__FontPath
+Thumbnail__MaxLines
+Thumbnail__Background__Provider
+Thumbnail__Background__Model
+Thumbnail__Background__ApiKey
+Thumbnail__Background__Quality
+
+Ffmpeg__Transition__Enabled
+Ffmpeg__Transition__Type
+Ffmpeg__Transition__DurationSeconds
+Ffmpeg__ImageMotion__Enabled
+Ffmpeg__ImageMotion__ZoomPercent
+Ffmpeg__BackgroundMusic__Enabled
+Ffmpeg__BackgroundMusic__Source
+Ffmpeg__BackgroundMusic__FilePath
+Ffmpeg__BackgroundMusic__Volume
+Ffmpeg__BackgroundMusic__DuckingEnabled
 
 GOOGLE_APPLICATION_CREDENTIALS
 StockMedia__Enabled
@@ -255,6 +460,8 @@ Worker__MaxConcurrentTextJobs
 Worker__MaxConcurrentSpeechJobs
 Worker__MaxConcurrentVideoJobs
 Worker__MaxAttempts
+Worker__AbandonedJobTimeoutMinutes
+Worker__AbandonedJobRecoveryIntervalSeconds
 ```
 
 ASP.NET Core aceita qualquer propriedade de configuração com `__` separando
@@ -274,6 +481,17 @@ Editar a narração invalida áudio e legenda. Editar apenas o prompt invalida
 somente o visual. Se o áudio exceder o vídeo em mais de aproximadamente 1,5 s,
 a cena fica em `NeedsReview` e o render é bloqueado.
 
+O botão de renderização mostra o motivo do bloqueio quando ainda houver uma
+tarefa ativa ou alguma cena incompleta. O worker verifica periodicamente jobs
+que permaneceram em `Running` após reinício ou interrupção. Depois do prazo,
+eles são encerrados como falhos e uma cena que ainda possui áudio, legenda e
+visual válidos volta automaticamente ao estado pronto.
+
+```text
+Worker__AbandonedJobTimeoutMinutes=30
+Worker__AbandonedJobRecoveryIntervalSeconds=60
+```
+
 ## Endpoints
 
 ```text
@@ -286,6 +504,7 @@ POST /projects/{id}/generate-scenes
 POST /projects/{id}/generate-audio
 POST /projects/{id}/generate-assets
 POST /projects/{id}/generate-draft
+POST /projects/{id}/generate-thumbnail
 POST /projects/{id}/render
 
 POST /scene/{id}/regenerate-audio

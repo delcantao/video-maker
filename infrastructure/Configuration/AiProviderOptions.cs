@@ -63,13 +63,19 @@ public sealed record ProviderDiagnostics(
     public static ProviderDiagnostics From(AiProviderOptions options) => new(
         Describe(options.Text.Provider, options.Text.Model, "fake-text"),
         Describe(options.Speech.Provider, options.Speech.Model, "fake-speech"),
-        Describe(options.Video.Provider, options.Video.Model, "fake-video"),
-        options.Image.Provider.Equals("Fake", StringComparison.OrdinalIgnoreCase)
-            ? "Fake"
-            : options.Image.Provider);
+        DescribeVisual(options.Video.Provider, options.Video.Model, "fake-video"),
+        DescribeVisual(options.Image.Provider, "", "fake-image"));
 
     private static string Describe(string provider, string realModel, string fakeModel) =>
         provider.Equals("Fake", StringComparison.OrdinalIgnoreCase)
             ? $"Fake / {fakeModel}"
             : $"{provider} / {realModel}";
+
+    private static string DescribeVisual(
+        string provider,
+        string realModel,
+        string fakeModel) =>
+        provider.Equals("StockMedia", StringComparison.OrdinalIgnoreCase)
+            ? "StockMedia / Pexels → Pixabay"
+            : Describe(provider, realModel, fakeModel);
 }

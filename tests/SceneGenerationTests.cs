@@ -1,0 +1,136 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Options;
+using VideoMaker.Domain;
+using VideoMaker.Infrastructure;
+
+namespace VideoMaker.Tests;
+
+public sealed class SceneGenerationTests
+{
+    [Fact]
+    public async Task OpenAiSchemaRequiresConfiguredSceneCountAndDuration()
+    {
+        var handler = new OpenAiResponseHandler(sceneCount: 3);
+        using var client = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("https://api.openai.com/v1/")
+        };
+        var service = new OpenAiTextGenerationService(
+            client,
+            Options.Create(new AiProviderOptions
+            {
+                Text = new TextProviderOptions
+                {
+                    Provider = "OpenAI",
+                    Model = "test-model",
+                    ApiKey = "test-only"
+                }
+            }),
+            Options.Create(new WorkerOptions { MaxAttempts = 1 }));
+
+        var scenes = await service.GenerateScenesAsync(
+            new SceneGenerationRequest
+            {
+                OriginalQuestion = "Como funciona?",
+                Script = "Um roteiro suficientemente longo para ser dividido em três cenas.",
+                DesiredDurationSeconds = 18,
+                TargetSceneCount = 3,
+                MinSceneDurationSeconds = 5,
+                MaxSceneDurationSeconds = 8
+            },
+            CancellationToken.None);
+
+        Assert.Equal(3, scenes.Count);
+        Assert.Equal(18, scenes.Sum(scene => scene.SuggestedVideoDurationSeconds));
+        Assert.All(
+            scenes,
+            scene => Assert.InRange(scene.SuggestedVideoDurationSeconds, 5, 8));
+
+        using var body = JsonDocument.Parse(handler.RequestBody!);
+        var scenesSchema = body.RootElement
+            .GetProperty("text")
+            .GetProperty("format")
+            .GetProperty("schema")
+            .GetProperty("properties")
+            .GetProperty("scenes");
+        Assert.Equal(3, scenesSchema.GetProperty("minItems").GetInt32());
+        Assert.Equal(3, scenesSchema.GetProperty("maxItems").GetInt32());
+
+        var durationSchema = scenesSchema
+            .GetProperty("items")
+            .GetProperty("properties")
+            .GetProperty("suggested_video_duration_seconds");
+        Assert.Equal(5, durationSchema.GetProperty("minimum").GetInt32());
+        Assert.Equal(8, durationSchema.GetProperty("maximum").GetInt32());
+    }
+
+    [Fact]
+    public async Task RejectsDurationOutsideConfiguredSceneCapacity()
+    {
+        var request = new SceneGenerationRequest
+        {
+            DesiredDurationSeconds = 49,
+            TargetSceneCount = 10,
+            MinSceneDurationSeconds = 5,
+            MaxSceneDurationSeconds = 8
+        };
+        var service = new FakeTextGenerationService(
+            Options.Create(new AiProviderOptions
+            {
+                Fake = new FakeProviderOptions { DelayMilliseconds = 0 }
+            }));
+
+        var error = await Assert.ThrowsAsync<ProviderException>(
+            () => service.GenerateScenesAsync(request, CancellationToken.None));
+
+        Assert.Contains("entre 50 e 80 segundos", error.Message);
+    }
+
+    private sealed class OpenAiResponseHandler(int sceneCount) : HttpMessageHandler
+    {
+        public string? RequestBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            var scenes = Enumerable.Range(1, sceneCount)
+                .Select(index => new Dictionary<string, object>
+                {
+                    ["order"] = index,
+                    ["narration"] = $"Narração {index}.",
+                    ["visual_type"] = "stock_video",
+                    ["visual_prompt"] = $"Educational visual {index}, no text.",
+                    ["caption"] = $"Cena {index}",
+                    ["suggested_video_duration_seconds"] = 6
+                })
+                .ToArray();
+            var outputText = JsonSerializer.Serialize(new { scenes });
+            var responseBody = JsonSerializer.Serialize(new
+            {
+                output = new[]
+                {
+                    new
+                    {
+                        type = "message",
+                        content = new[]
+                        {
+                            new { type = "output_text", text = outputText }
+                        }
+                    }
+                }
+            });
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    responseBody,
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        }
+    }
+}

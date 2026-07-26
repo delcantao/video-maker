@@ -18,13 +18,19 @@ public sealed record ProjectWorkspaceViewModel(
     string Question,
     ProjectStatus Status,
     int ProgressPercent,
+    DateTimeOffset UpdatedAt,
     string? LastError,
     string? FinalVideoPath,
+    string? ThumbnailPath,
+    string? ThumbnailQuestion,
+    string? ThumbnailProvider,
+    string? ThumbnailModel,
     string? Script,
     ProviderDiagnostics Providers,
     IReadOnlyList<SceneViewModel> Scenes,
     bool IsBusy,
-    bool CanRender);
+    bool CanRender,
+    string? RenderBlockReason);
 
 public sealed record SceneViewModel(
     Guid Id,

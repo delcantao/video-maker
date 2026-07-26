@@ -15,6 +15,9 @@ public sealed class ProjectJobWorker(
     private readonly TimeSpan _pollInterval =
         TimeSpan.FromMilliseconds(Math.Max(250, options.Value.PollIntervalMilliseconds));
     private readonly int _maxAttempts = Math.Max(1, options.Value.MaxAttempts);
+    private readonly TimeSpan _recoveryInterval = TimeSpan.FromSeconds(
+        Math.Max(10, options.Value.AbandonedJobRecoveryIntervalSeconds));
+    private DateTimeOffset _nextRecoveryAt = DateTimeOffset.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -23,11 +26,37 @@ public sealed class ProjectJobWorker(
 
         while (!stoppingToken.IsCancellationRequested)
         {
+            await RecoverAbandonedJobsIfDueAsync(stoppingToken);
             var processed = await TryProcessNextJobAsync(stoppingToken);
             if (!processed)
             {
                 await Task.Delay(_pollInterval, stoppingToken);
             }
+        }
+    }
+
+    private async Task RecoverAbandonedJobsIfDueAsync(
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (now < _nextRecoveryAt)
+        {
+            return;
+        }
+
+        _nextRecoveryAt = now.Add(_recoveryInterval);
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var recovery = scope.ServiceProvider
+                .GetRequiredService<AbandonedJobRecoveryService>();
+            await recovery.RecoverAsync(cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(
+                exception,
+                "Não foi possível verificar jobs abandonados.");
         }
     }
 

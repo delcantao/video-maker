@@ -12,7 +12,7 @@ x-ai-environment: &ai-environment
   AiProviders__Speech__SimilarityBoost: ${AiProviders__Speech__SimilarityBoost:-0.8}
   AiProviders__Speech__Style: ${AiProviders__Speech__Style:-0.2}
   AiProviders__Speech__SpeakerBoost: ${AiProviders__Speech__SpeakerBoost:-true}
-  AiProviders__Video__Provider: ${AiProviders__Video__Provider:-Fake}
+  AiProviders__Video__Provider: ${AiProviders__Video__Provider:-StockMedia}
   AiProviders__Video__Model: ${AiProviders__Video__Model:-veo-3.1-generate-001}
   AiProviders__Video__GoogleProjectId: ${AiProviders__Video__GoogleProjectId:-}
   AiProviders__Video__Location: ${AiProviders__Video__Location:-us-central1}
@@ -21,10 +21,33 @@ x-ai-environment: &ai-environment
   AiProviders__Video__GenerateAudio: ${AiProviders__Video__GenerateAudio:-false}
   AiProviders__Video__PollIntervalSeconds: ${AiProviders__Video__PollIntervalSeconds:-10}
   AiProviders__Video__TimeoutMinutes: ${AiProviders__Video__TimeoutMinutes:-15}
-  AiProviders__Image__Provider: Fake
+  AiProviders__Image__Provider: ${AiProviders__Image__Provider:-StockMedia}
   AiProviders__Fake__DelayMilliseconds: ${AiProviders__Fake__DelayMilliseconds:-500}
+  SceneGeneration__DesiredProjectDurationSeconds: ${SceneGeneration__DesiredProjectDurationSeconds:-60}
+  SceneGeneration__TargetSceneCount: ${SceneGeneration__TargetSceneCount:-10}
+  SceneGeneration__MinSceneDurationSeconds: ${SceneGeneration__MinSceneDurationSeconds:-5}
+  SceneGeneration__MaxSceneDurationSeconds: ${SceneGeneration__MaxSceneDurationSeconds:-8}
+  Thumbnail__Enabled: ${Thumbnail__Enabled:-true}
+  Thumbnail__Width: ${Thumbnail__Width:-1280}
+  Thumbnail__Height: ${Thumbnail__Height:-720}
+  Thumbnail__FontPath: ${Thumbnail__FontPath:-fonts/bebas-neue/BebasNeue-Regular.ttf}
+  Thumbnail__MaxLines: ${Thumbnail__MaxLines:-4}
+  Thumbnail__Background__Provider: ${Thumbnail__Background__Provider:-OpenAI}
+  Thumbnail__Background__Model: ${Thumbnail__Background__Model:-gpt-image-2}
+  Thumbnail__Background__ApiKey: ${Thumbnail__Background__ApiKey:-}
+  Thumbnail__Background__Quality: ${Thumbnail__Background__Quality:-medium}
+  Ffmpeg__Transition__Enabled: ${Ffmpeg__Transition__Enabled:-true}
+  Ffmpeg__Transition__Type: ${Ffmpeg__Transition__Type:-fade}
+  Ffmpeg__Transition__DurationSeconds: ${Ffmpeg__Transition__DurationSeconds:-0.6}
+  Ffmpeg__ImageMotion__Enabled: ${Ffmpeg__ImageMotion__Enabled:-true}
+  Ffmpeg__ImageMotion__ZoomPercent: ${Ffmpeg__ImageMotion__ZoomPercent:-4}
+  Ffmpeg__BackgroundMusic__Enabled: ${Ffmpeg__BackgroundMusic__Enabled:-true}
+  Ffmpeg__BackgroundMusic__Source: ${Ffmpeg__BackgroundMusic__Source:-Playlist}
+  Ffmpeg__BackgroundMusic__FilePath: ${Ffmpeg__BackgroundMusic__FilePath:-}
+  Ffmpeg__BackgroundMusic__Volume: ${Ffmpeg__BackgroundMusic__Volume:-0.12}
+  Ffmpeg__BackgroundMusic__DuckingEnabled: ${Ffmpeg__BackgroundMusic__DuckingEnabled:-true}
   StockMedia__Enabled: ${StockMedia__Enabled:-true}
-  StockMedia__Mode: ${StockMedia__Mode:-Fake}
+  StockMedia__Mode: ${StockMedia__Mode:-Real}
   StockMedia__DownloadAssets: ${StockMedia__DownloadAssets:-true}
   StockMedia__PreferredMediaType: ${StockMedia__PreferredMediaType:-Video}
   StockMedia__FallbackToImage: ${StockMedia__FallbackToImage:-true}
@@ -91,6 +114,8 @@ services:
       Worker__MaxConcurrentSpeechJobs: ${Worker__MaxConcurrentSpeechJobs:-2}
       Worker__MaxConcurrentVideoJobs: ${Worker__MaxConcurrentVideoJobs:-1}
       Worker__MaxAttempts: ${Worker__MaxAttempts:-3}
+      Worker__AbandonedJobTimeoutMinutes: ${Worker__AbandonedJobTimeoutMinutes:-30}
+      Worker__AbandonedJobRecoveryIntervalSeconds: ${Worker__AbandonedJobRecoveryIntervalSeconds:-60}
     depends_on:
       db:
         condition: service_healthy

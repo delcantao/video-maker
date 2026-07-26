@@ -17,8 +17,11 @@ public sealed class ProjectPipeline(
     IVideoGenerationService videos,
     IStockMediaService stockMedia,
     IVideoRenderer renderer,
+    IThumbnailGenerationService thumbnails,
     LocalFileStorage storage,
-    IOptions<AiProviderOptions> aiOptions) : IProjectPipeline
+    IOptions<AiProviderOptions> aiOptions,
+    IOptions<SceneGenerationOptions> sceneGenerationOptions,
+    IOptions<ThumbnailOptions> thumbnailOptions) : IProjectPipeline
 {
     private static readonly JsonSerializerOptions SourceMetadataJsonOptions = new()
     {
@@ -26,6 +29,9 @@ public sealed class ProjectPipeline(
         Converters = { new JsonStringEnumConverter() }
     };
     private readonly VideoProviderOptions _videoOptions = aiOptions.Value.Video;
+    private readonly SceneGenerationOptions _sceneGenerationOptions =
+        sceneGenerationOptions.Value;
+    private readonly ThumbnailOptions _thumbnailOptions = thumbnailOptions.Value;
 
     public async Task ExecuteAsync(ProjectJob job, CancellationToken cancellationToken)
     {
@@ -47,6 +53,7 @@ public sealed class ProjectPipeline(
                 await db.SaveChangesAsync(cancellationToken);
                 await GenerateScriptAsync(project, cancellationToken);
                 await GenerateScenesAsync(project, cancellationToken);
+                await GenerateThumbnailAsync(project, cancellationToken);
                 await GenerateAudioAsync(project, missingOnly: false, cancellationToken);
                 await GenerateAssetsAsync(project, missingOnly: false, cancellationToken);
                 project.Status = ProjectStatus.WaitingApproval;
@@ -54,6 +61,7 @@ public sealed class ProjectPipeline(
                 break;
             case JobType.GenerateScript:
                 await GenerateScriptAsync(project, cancellationToken);
+                await GenerateThumbnailAsync(project, cancellationToken);
                 project.Status = ProjectStatus.Draft;
                 break;
             case JobType.GenerateScenes:
@@ -68,6 +76,14 @@ public sealed class ProjectPipeline(
                 await GenerateAssetsAsync(project, missingOnly: false, cancellationToken);
                 project.Status = ProjectStatus.WaitingApproval;
                 project.ProgressPercent = 90;
+                break;
+            case JobType.GenerateThumbnail:
+                await GenerateThumbnailAsync(project, cancellationToken);
+                project.Status = project.FinalVideoPath is not null
+                    ? ProjectStatus.Completed
+                    : project.Scenes.Count > 0
+                        ? ProjectStatus.WaitingApproval
+                        : ProjectStatus.Draft;
                 break;
             case JobType.RegenerateSceneAudio:
                 await RegenerateSceneAudioAsync(project, job.SceneId, cancellationToken);
@@ -101,6 +117,46 @@ public sealed class ProjectPipeline(
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    private async Task GenerateThumbnailAsync(
+        VideoProject project,
+        CancellationToken cancellationToken)
+    {
+        if (!_thumbnailOptions.Enabled)
+        {
+            return;
+        }
+
+        if (project.Script is null)
+        {
+            throw new InvalidOperationException(
+                "Gere o roteiro antes de criar a thumbnail.");
+        }
+
+        var result = await thumbnails.GenerateAsync(
+            new ThumbnailGenerationRequest
+            {
+                ProjectId = project.Id,
+                OriginalQuestion = project.OriginalQuestion,
+                VideoTitle = project.Script.Title,
+                Script = project.Script.FullText,
+                ScenePrompts = project.Scenes
+                    .OrderBy(scene => scene.Order)
+                    .Select(scene => scene.Prompt)
+                    .Where(prompt => !string.IsNullOrWhiteSpace(prompt))
+                    .ToArray()
+            },
+            cancellationToken);
+
+        project.ThumbnailPath = result.ThumbnailFilePath;
+        project.ThumbnailBackgroundPath = result.BackgroundFilePath;
+        project.ThumbnailQuestion = result.Question;
+        project.ThumbnailProvider = result.Provider;
+        project.ThumbnailModel = result.Model;
+        project.ProgressPercent = Math.Max(project.ProgressPercent, 48);
+        project.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     private async Task GenerateScriptAsync(
         VideoProject project,
         CancellationToken cancellationToken)
@@ -110,7 +166,8 @@ public sealed class ProjectPipeline(
             {
                 OriginalQuestion = project.OriginalQuestion,
                 Language = "pt-BR",
-                DesiredDurationSeconds = 60,
+                DesiredDurationSeconds =
+                    _sceneGenerationOptions.DesiredProjectDurationSeconds,
                 TargetAudience = "público geral",
                 Style = "educativo, claro e direto"
             },
@@ -153,7 +210,13 @@ public sealed class ProjectPipeline(
             {
                 OriginalQuestion = project.OriginalQuestion,
                 Script = project.Script.FullText,
-                DesiredDurationSeconds = 60,
+                DesiredDurationSeconds =
+                    _sceneGenerationOptions.DesiredProjectDurationSeconds,
+                TargetSceneCount = _sceneGenerationOptions.TargetSceneCount,
+                MinSceneDurationSeconds =
+                    _sceneGenerationOptions.MinSceneDurationSeconds,
+                MaxSceneDurationSeconds =
+                    _sceneGenerationOptions.MaxSceneDurationSeconds,
                 VideoFormat = _videoOptions.AspectRatio
             },
             cancellationToken);
@@ -178,7 +241,10 @@ public sealed class ProjectPipeline(
                 ProjectId = project.Id,
                 Order = index + 1,
                 Narration = draft.Narration,
-                DurationSeconds = Math.Clamp(draft.SuggestedVideoDurationSeconds, 4, 8),
+                DurationSeconds = Math.Clamp(
+                    draft.SuggestedVideoDurationSeconds,
+                    _sceneGenerationOptions.MinSceneDurationSeconds,
+                    _sceneGenerationOptions.MaxSceneDurationSeconds),
                 VisualType = ParseVisualType(draft.VisualType),
                 Prompt = draft.VisualPrompt,
                 Caption = draft.Caption,
@@ -371,7 +437,8 @@ public sealed class ProjectPipeline(
                     Provider = result.Provider,
                     Model = result.Model,
                     ExternalJobId = result.ExternalJobId,
-                    DurationSeconds = result.DurationSeconds
+                    DurationSeconds = result.DurationSeconds,
+                    SourceMetadataJson = SerializeSource(result.SourceAsset)
                 };
                 scene.VideoDurationSeconds = result.DurationSeconds;
                 scene.ExternalJobId = result.ExternalJobId;
@@ -419,15 +486,21 @@ public sealed class ProjectPipeline(
                 }
                 else
                 {
-                    asset = await CreateFakeImageAssetAsync(
-                        project,
-                        scene,
-                        cancellationToken);
+                    throw new ProviderException(
+                        "Nenhuma mídia de banco foi encontrada para esta cena.",
+                        isTransient: true);
                 }
+            }
+            else if (scene.VisualType == VisualType.AiImage)
+            {
+                asset = await CreateConfiguredImageAssetAsync(
+                    project,
+                    scene,
+                    cancellationToken);
             }
             else
             {
-                asset = await CreateFakeImageAssetAsync(
+                asset = await CreateConfiguredImageAssetAsync(
                     project,
                     scene,
                     cancellationToken);
@@ -461,7 +534,7 @@ public sealed class ProjectPipeline(
         }
     }
 
-    private async Task<Asset> CreateFakeImageAssetAsync(
+    private async Task<Asset> CreateConfiguredImageAssetAsync(
         VideoProject project,
         Scene scene,
         CancellationToken cancellationToken)
@@ -471,20 +544,28 @@ public sealed class ProjectPipeline(
             {
                 ProjectId = project.Id,
                 SceneId = scene.Id,
-                Prompt = scene.Prompt
+                Prompt = scene.Prompt,
+                AspectRatio = _videoOptions.AspectRatio
             },
             cancellationToken);
         scene.VideoDurationSeconds = null;
-        scene.ExternalJobId = null;
+        scene.ExternalJobId = result.ExternalJobId;
         return new Asset
         {
             SceneId = scene.Id,
             Type = AssetType.Image,
             FilePath = result.ImageFilePath,
             Provider = result.Provider,
-            Model = result.Model
+            Model = result.Model,
+            ExternalJobId = result.ExternalJobId,
+            SourceMetadataJson = SerializeSource(result.SourceAsset)
         };
     }
+
+    private static string? SerializeSource(StockMediaAsset? source) =>
+        source is null
+            ? null
+            : JsonSerializer.Serialize(source, SourceMetadataJsonOptions);
 
     private async Task RegenerateSceneAudioAsync(
         VideoProject project,
@@ -518,36 +599,10 @@ public sealed class ProjectPipeline(
 
     private static void ValidateReadyToRender(VideoProject project)
     {
-        if (project.Scenes.Count == 0)
+        var issue = RenderReadiness.FindIssue(project.Scenes);
+        if (issue is not null)
         {
-            throw new InvalidOperationException("O projeto ainda não possui cenas.");
-        }
-
-        foreach (var scene in project.Scenes)
-        {
-            if (scene.Status == SceneStatus.NeedsReview)
-            {
-                throw new InvalidOperationException(
-                    $"A cena {scene.Order} precisa de revisão antes da renderização.");
-            }
-
-            if (!scene.Assets.Any(x => x.Type == AssetType.Audio))
-            {
-                throw new InvalidOperationException(
-                    $"Gere novamente a narração da cena {scene.Order}.");
-            }
-
-            if (!scene.Assets.Any(x => x.Type == AssetType.Subtitle))
-            {
-                throw new InvalidOperationException(
-                    $"Gere novamente as legendas da cena {scene.Order}.");
-            }
-
-            if (!HasVisual(scene))
-            {
-                throw new InvalidOperationException(
-                    $"Gere novamente o visual da cena {scene.Order}.");
-            }
+            throw new InvalidOperationException(issue);
         }
     }
 

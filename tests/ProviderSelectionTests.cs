@@ -83,6 +83,24 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
+    public void RegistersStockMediaAsVisualProviderWithoutRemovingAiProviders()
+    {
+        using var services = BuildServices(new Dictionary<string, string?>
+        {
+            ["AiProviders:Text:Provider"] = "Fake",
+            ["AiProviders:Speech:Provider"] = "Fake",
+            ["AiProviders:Video:Provider"] = "StockMedia",
+            ["AiProviders:Image:Provider"] = "StockMedia"
+        });
+
+        using var scope = services.CreateScope();
+        Assert.IsType<StockMediaVideoGenerationService>(
+            scope.ServiceProvider.GetRequiredService<IVideoGenerationService>());
+        Assert.IsType<StockMediaImageGenerationService>(
+            scope.ServiceProvider.GetRequiredService<IImageGenerationService>());
+    }
+
+    [Fact]
     public void RejectsMissingConfigurationOnlyForActiveProvider()
     {
         var options = new AiProviderOptions
@@ -102,6 +120,23 @@ public sealed class ProviderSelectionTests
         Assert.DoesNotContain("test-only", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void RejectsImpossibleSceneGenerationConfiguration()
+    {
+        var options = new SceneGenerationOptions
+        {
+            DesiredProjectDurationSeconds = 40,
+            TargetSceneCount = 10,
+            MinSceneDurationSeconds = 5,
+            MaxSceneDurationSeconds = 8
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => ServiceRegistration.ValidateSceneGeneration(options));
+
+        Assert.Contains("entre 50 e 80 segundos", error.Message);
+    }
+
     private static ServiceProvider BuildServices(
         IReadOnlyDictionary<string, string?> settings)
     {
@@ -117,7 +152,16 @@ public sealed class ProviderSelectionTests
         services.Configure<AssetStorageOptions>(options =>
             options.RootPath = storageRoot);
         services.AddSingleton<LocalFileStorage>();
+        services.AddSingleton<IStockMediaService, EmptyStockMediaService>();
         services.AddAiProviders(configuration);
         return services.BuildServiceProvider();
+    }
+
+    private sealed class EmptyStockMediaService : IStockMediaService
+    {
+        public Task<StockMediaAsset?> FindMediaAsync(
+            StockMediaSearchRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<StockMediaAsset?>(null);
     }
 }
