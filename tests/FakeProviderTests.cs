@@ -125,11 +125,12 @@ public sealed class FakeProviderTests
                 new BackgroundMusicPlaylistSelector(),
                 NullLogger<FfmpegVideoRenderer>.Instance),
             new ThumbnailGenerationService(
-                new FakeTextGenerationService(environment.AiOptions),
+                new FakeThumbnailBriefGenerationService(environment.AiOptions),
                 new FakeThumbnailBackgroundGenerationService(environment.AiOptions),
                 new ThumbnailComposer(environment.ThumbnailOptions.Value),
                 environment.Storage,
                 environment.ThumbnailOptions),
+            new NullYouTubeService(),
             environment.Storage,
             environment.AiOptions,
             environment.SceneGenerationOptions,
@@ -256,5 +257,26 @@ public sealed class FakeProviderTests
             StockMediaSearchRequest request,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<StockMediaAsset?>(null);
+    }
+
+    private sealed class NullYouTubeService : IYouTubeService
+    {
+        public bool IsConfigured => false;
+
+        public string CreateAuthorizationUrl(string state) =>
+            throw new NotSupportedException();
+
+        public Task CompleteAuthorizationAsync(
+            string authorizationCode,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<bool> IsConnectedAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
+        public Task<YouTubePublishResult> PublishAsync(
+            YouTubePublishRequest request,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

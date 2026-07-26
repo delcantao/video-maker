@@ -61,6 +61,17 @@ public sealed class LocalFileStorage(IOptions<AssetStorageOptions> options)
         }
     }
 
+    public void DeleteProject(Guid projectId)
+    {
+        var relativePath = NormalizeRelative(
+            Path.Combine("projects", projectId.ToString("N")));
+        var absolutePath = GetAbsolutePath(relativePath);
+        if (Directory.Exists(absolutePath))
+        {
+            Directory.Delete(absolutePath, recursive: true);
+        }
+    }
+
     private static string NormalizeRelative(string path) =>
         path.Replace(Path.DirectorySeparatorChar, '/');
 

@@ -130,62 +130,6 @@ public sealed class OpenAiTextGenerationService(
             .ToArray();
     }
 
-    public async Task<GeneratedThumbnailBrief> GenerateThumbnailBriefAsync(
-        ThumbnailBriefGenerationRequest request,
-        CancellationToken cancellationToken)
-    {
-        var systemPrompt =
-            "Você é um editor de thumbnails educativas. Crie uma pergunta curta, " +
-            "curiosa e fiel ao conteúdo, capaz de despertar vontade de clicar sem fazer " +
-            "promessas enganosas. Não copie literalmente a pergunta original. " +
-            "Use português do Brasil, preserve acentos e pontuação e limite a pergunta " +
-            "a no máximo 12 palavras. Identifique também o tema visual, de 3 a 6 elementos " +
-            "concretos para o fundo e de 1 a 3 palavras da própria pergunta que merecem destaque. " +
-            "Cada item de highlighted_words deve aparecer exatamente na pergunta.";
-        var scenePrompts = request.ScenePrompts.Count == 0
-            ? "nenhum"
-            : string.Join("\n- ", request.ScenePrompts.Take(10));
-        var userPrompt =
-            $"Pergunta original: {request.OriginalQuestion}\n" +
-            $"Título do vídeo: {request.VideoTitle}\n" +
-            $"Roteiro completo:\n{request.Script}\n" +
-            $"Prompts visuais das cenas:\n- {scenePrompts}";
-
-        var output = await SendStructuredAsync<ThumbnailBriefOutput>(
-            "thumbnail_brief",
-            CreateThumbnailBriefSchema(),
-            systemPrompt,
-            userPrompt,
-            cancellationToken);
-        var question = output.Question.Trim();
-        if (string.IsNullOrWhiteSpace(question) || question.Length > 120)
-        {
-            throw new ProviderException(
-                "A OpenAI não retornou uma pergunta curta válida para a thumbnail.");
-        }
-
-        var highlightedWords = output.HighlightedWords
-            .Select(word => word.Trim())
-            .Where(word =>
-                word.Length > 0 &&
-                question.Contains(word, StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(3)
-            .ToArray();
-
-        return new GeneratedThumbnailBrief
-        {
-            Question = question,
-            Theme = output.Theme.Trim(),
-            VisualElements = output.VisualElements
-                .Select(element => element.Trim())
-                .Where(element => element.Length > 0)
-                .Take(6)
-                .ToArray(),
-            HighlightedWords = highlightedWords
-        };
-    }
-
     private async Task<T> SendStructuredAsync<T>(
         string schemaName,
         object schema,
@@ -364,38 +308,6 @@ public sealed class OpenAiTextGenerationService(
         additionalProperties = false
     };
 
-    private static object CreateThumbnailBriefSchema() => new
-    {
-        type = "object",
-        properties = new
-        {
-            question = new { type = "string" },
-            theme = new { type = "string" },
-            visual_elements = new
-            {
-                type = "array",
-                minItems = 3,
-                maxItems = 6,
-                items = new { type = "string" }
-            },
-            highlighted_words = new
-            {
-                type = "array",
-                minItems = 1,
-                maxItems = 3,
-                items = new { type = "string" }
-            }
-        },
-        required = new[]
-        {
-            "question",
-            "theme",
-            "visual_elements",
-            "highlighted_words"
-        },
-        additionalProperties = false
-    };
-
     private sealed class ScriptOutput
     {
         public string Title { get; set; } = "";
@@ -410,18 +322,6 @@ public sealed class OpenAiTextGenerationService(
     private sealed class ScenesOutput
     {
         public List<SceneOutput> Scenes { get; set; } = [];
-    }
-
-    private sealed class ThumbnailBriefOutput
-    {
-        public string Question { get; set; } = "";
-        public string Theme { get; set; } = "";
-
-        [JsonPropertyName("visual_elements")]
-        public List<string> VisualElements { get; set; } = [];
-
-        [JsonPropertyName("highlighted_words")]
-        public List<string> HighlightedWords { get; set; } = [];
     }
 
     private sealed class SceneOutput

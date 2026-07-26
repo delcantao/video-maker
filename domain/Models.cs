@@ -13,6 +13,16 @@ public sealed class VideoProject
     public string? ThumbnailQuestion { get; set; }
     public string? ThumbnailProvider { get; set; }
     public string? ThumbnailModel { get; set; }
+    public string? InstagramThumbnailPath { get; set; }
+    public string? InstagramThumbnailBackgroundPath { get; set; }
+    public string? InstagramThumbnailQuestion { get; set; }
+    public string? InstagramThumbnailProvider { get; set; }
+    public string? InstagramThumbnailModel { get; set; }
+    public string? YouTubeVideoId { get; set; }
+    public string? YouTubeUrl { get; set; }
+    public DateTimeOffset? YouTubeUploadedAt { get; set; }
+    public bool YouTubeThumbnailUploaded { get; set; }
+    public string? YouTubeUploadWarning { get; set; }
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -88,12 +98,24 @@ public sealed class ProjectJob
     public VideoProject Project { get; set; } = null!;
 }
 
+public sealed class YouTubeCredential
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string ProtectedAccessToken { get; set; } = "";
+    public string? ProtectedRefreshToken { get; set; }
+    public DateTimeOffset AccessTokenExpiresAt { get; set; }
+    public string Scope { get; set; } = "";
+    public string TokenType { get; set; } = "Bearer";
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
 public enum ProjectStatus
 {
     Draft,
     Generating,
     WaitingApproval,
     Rendering,
+    Publishing,
     Completed,
     Error
 }
@@ -136,7 +158,9 @@ public enum JobType
     GenerateAudio,
     GenerateAssets,
     GenerateThumbnail,
+    GenerateInstagramThumbnail,
     Render,
+    UploadYouTube,
     RegenerateScene,
     RegenerateSceneAudio,
     RegenerateSceneVisual

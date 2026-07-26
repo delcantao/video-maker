@@ -175,7 +175,8 @@ Para desativar a música, use
 
 O fluxo completo gera uma thumbnail 1280×720 depois do roteiro e das cenas:
 
-1. o provedor de texto cria uma pergunta curta e seleciona palavras para destaque;
+1. `IThumbnailBriefGenerationService` cria uma pergunta curta e seleciona
+   palavras para destaque, sem usar o provedor principal do roteiro;
 2. `IThumbnailBackgroundGenerationService` gera somente o fundo;
 3. `ThumbnailComposer` redimensiona o fundo e aplica a pergunta localmente;
 4. o PNG final e o fundo sem texto são salvos na pasta do projeto.
@@ -199,6 +200,11 @@ automático, margens seguras, contorno, sombra e palavras destacadas.
     "TextColor": "#FFFFFF",
     "HighlightColor": "#FFD54A",
     "OutlineColor": "#090A0F",
+    "Text": {
+      "Provider": "OpenAI",
+      "Model": "gpt-5-nano",
+      "ApiKey": ""
+    },
     "Background": {
       "Provider": "OpenAI",
       "Model": "gpt-image-2",
@@ -209,12 +215,66 @@ automático, margens seguras, contorno, sombra e palavras destacadas.
 }
 ```
 
-Se `Thumbnail:Background:ApiKey` ficar vazio, o serviço reutiliza
-`AiProviders:Text:ApiKey`. Para substituir a fonte, informe o caminho absoluto
+O texto da thumbnail usa por padrão o provedor OpenAI com `gpt-5-nano`,
+independentemente do modelo escolhido em `AiProviders:Text`. Tanto
+`Thumbnail:Text:ApiKey` quanto `Thumbnail:Background:ApiKey`, quando vazios,
+reutilizam `AiProviders:Text:ApiKey`. Para substituir a fonte, informe o caminho absoluto
 ou relativo ao diretório publicado de qualquer `.ttf` ou `.otf`. A fonte padrão
 é Bebas Neue, distribuída sob SIL Open Font License em `assets/fonts`.
 
-Use `Thumbnail__Background__Provider=Fake` para testes sem chamadas externas.
+Use `Thumbnail__Text__Provider=Fake` e
+`Thumbnail__Background__Provider=Fake` para testes sem chamadas externas.
+
+Além da saída 16:9 do YouTube, a tela do projeto permite gerar sob demanda uma
+capa 4:5 para o feed do Instagram. Ela usa o mesmo briefing, provedor e
+compositor, mas é salva separadamente em 1080×1350 e não substitui a thumbnail
+do vídeo:
+
+```text
+Thumbnail__InstagramWidth=1080
+Thumbnail__InstagramHeight=1350
+Thumbnail__InstagramGenerationWidth=1088
+Thumbnail__InstagramGenerationHeight=1360
+```
+
+As dimensões de geração são múltiplas de 16 para a API de imagens; o compositor
+faz o recorte final exato de 1080×1350.
+
+## Publicação no YouTube com OAuth
+
+O botão do YouTube aparece na área do projeto. O fluxo conecta uma conta Google
+com OAuth de aplicação Web, guarda os tokens criptografados, renova o acesso no
+worker e envia o MP4 por upload recomeçável. A thumbnail 16:9 é convertida para
+JPEG abaixo de 2 MB antes de ser aplicada ao vídeo.
+
+No Google Cloud:
+
+1. crie ou selecione um projeto;
+2. habilite a **YouTube Data API v3**;
+3. configure a tela de consentimento OAuth;
+4. crie um Client OAuth do tipo **Aplicativo da Web**;
+5. adicione exatamente
+   `http://localhost:8080/youtube/oauth/callback` aos URIs de redirecionamento
+   autorizados;
+6. configure o Client ID e o Client Secret somente no ambiente.
+
+```text
+YouTube__Enabled=true
+YouTube__ClientId=...
+YouTube__ClientSecret=...
+YouTube__RedirectUri=http://localhost:8080/youtube/oauth/callback
+YouTube__PrivacyStatus=private
+YouTube__CategoryId=27
+```
+
+Para produção, use HTTPS e troque o Redirect URI tanto no Google Cloud quanto
+na configuração da aplicação. O escopo solicitado é somente
+`https://www.googleapis.com/auth/youtube.upload`. A visibilidade padrão é
+`private`; altere conscientemente para `unlisted` ou `public` se desejar.
+
+Os tokens OAuth nunca são gravados em texto puro. Eles ficam protegidos no
+PostgreSQL, e as chaves de proteção ficam no volume compartilhado em
+`data/keys` (no Docker, `/app/data/keys`), fora da rota pública de mídia.
 
 ## Configurar provedores reais
 
@@ -425,10 +485,24 @@ Thumbnail__Width
 Thumbnail__Height
 Thumbnail__FontPath
 Thumbnail__MaxLines
+Thumbnail__Text__Provider
+Thumbnail__Text__Model
+Thumbnail__Text__ApiKey
 Thumbnail__Background__Provider
 Thumbnail__Background__Model
 Thumbnail__Background__ApiKey
 Thumbnail__Background__Quality
+Thumbnail__InstagramWidth
+Thumbnail__InstagramHeight
+Thumbnail__InstagramGenerationWidth
+Thumbnail__InstagramGenerationHeight
+
+YouTube__Enabled
+YouTube__ClientId
+YouTube__ClientSecret
+YouTube__RedirectUri
+YouTube__PrivacyStatus
+YouTube__CategoryId
 
 Ffmpeg__Transition__Enabled
 Ffmpeg__Transition__Type
@@ -505,7 +579,14 @@ POST /projects/{id}/generate-audio
 POST /projects/{id}/generate-assets
 POST /projects/{id}/generate-draft
 POST /projects/{id}/generate-thumbnail
+POST /projects/{id}/generate-instagram-thumbnail
 POST /projects/{id}/render
+POST /projects/{id}/upload-youtube
+POST /projects/{id}/delete
+DELETE /projects/{id}
+
+GET  /youtube/oauth/connect
+GET  /youtube/oauth/callback
 
 POST /scene/{id}/regenerate-audio
 POST /scene/{id}/regenerate-video
@@ -614,6 +695,8 @@ as cobranças e quotas.
 ## Segurança, custos e limitações
 
 - chaves e credenciais ficam somente no backend;
+- tokens OAuth do YouTube são criptografados com chaves persistidas fora da
+  pasta pública de assets;
 - respostas base64 e tokens não são registrados;
 - caminhos de mídia são relativos e confinados ao diretório de storage;
 - argumentos do FFmpeg usam `ProcessStartInfo.ArgumentList`;

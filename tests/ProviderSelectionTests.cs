@@ -101,6 +101,34 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
+    public void RegistersThumbnailTextProviderIndependentlyFromMainTextProvider()
+    {
+        using var services = BuildServices(
+            new Dictionary<string, string?>
+            {
+                ["AiProviders:Text:Provider"] = "Fake",
+                ["AiProviders:Speech:Provider"] = "Fake",
+                ["AiProviders:Video:Provider"] = "Fake",
+                ["AiProviders:Image:Provider"] = "Fake",
+                ["Thumbnail:Text:Provider"] = "OpenAI",
+                ["Thumbnail:Text:Model"] = "gpt-5-nano",
+                ["Thumbnail:Text:ApiKey"] = "thumbnail-key",
+                ["Thumbnail:Background:Provider"] = "Fake"
+            },
+            addThumbnails: true);
+
+        using var scope = services.CreateScope();
+        Assert.IsType<FakeTextGenerationService>(
+            scope.ServiceProvider.GetRequiredService<ITextGenerationService>());
+        Assert.IsType<OpenAiThumbnailBriefGenerationService>(
+            scope.ServiceProvider.GetRequiredService<
+                IThumbnailBriefGenerationService>());
+        Assert.IsType<FakeThumbnailBackgroundGenerationService>(
+            scope.ServiceProvider.GetRequiredService<
+                IThumbnailBackgroundGenerationService>());
+    }
+
+    [Fact]
     public void RejectsMissingConfigurationOnlyForActiveProvider()
     {
         var options = new AiProviderOptions
@@ -138,7 +166,8 @@ public sealed class ProviderSelectionTests
     }
 
     private static ServiceProvider BuildServices(
-        IReadOnlyDictionary<string, string?> settings)
+        IReadOnlyDictionary<string, string?> settings,
+        bool addThumbnails = false)
     {
         var storageRoot = Path.Combine(
             Path.GetTempPath(),
@@ -154,6 +183,11 @@ public sealed class ProviderSelectionTests
         services.AddSingleton<LocalFileStorage>();
         services.AddSingleton<IStockMediaService, EmptyStockMediaService>();
         services.AddAiProviders(configuration);
+        if (addThumbnails)
+        {
+            services.AddThumbnails(configuration);
+        }
+
         return services.BuildServiceProvider();
     }
 

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,6 +26,15 @@ public static class ServiceRegistration
             configuration.GetSection(FfmpegOptions.SectionName));
         services.Configure<WorkerOptions>(
             configuration.GetSection(WorkerOptions.SectionName));
+        var storageOptions = configuration
+            .GetSection(AssetStorageOptions.SectionName)
+            .Get<AssetStorageOptions>() ?? new AssetStorageOptions();
+        var dataProtectionPath = Path.GetFullPath(
+            Path.Combine(storageOptions.RootPath, "..", "keys"));
+        Directory.CreateDirectory(dataProtectionPath);
+        services.AddDataProtection()
+            .SetApplicationName("VideoMaker")
+            .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath));
         var sceneGenerationOptions = configuration
             .GetSection(SceneGenerationOptions.SectionName)
             .Get<SceneGenerationOptions>() ?? new SceneGenerationOptions();
@@ -37,9 +47,29 @@ public static class ServiceRegistration
         services.AddAiProviders(configuration);
         services.AddThumbnails(configuration);
         services.AddStockMedia(configuration);
+        services.AddYouTube(configuration);
         services.AddScoped<AbandonedJobRecoveryService>();
         services.AddScoped<IVideoRenderer, FfmpegVideoRenderer>();
         services.AddScoped<IProjectPipeline, ProjectPipeline>();
+        return services;
+    }
+
+    public static IServiceCollection AddYouTube(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        var options = configuration
+            .GetSection(YouTubeOptions.SectionName)
+            .Get<YouTubeOptions>() ?? new YouTubeOptions();
+        ValidateYouTube(options);
+        services.Configure<YouTubeOptions>(
+            configuration.GetSection(YouTubeOptions.SectionName));
+        services.AddHttpClient<YouTubeService>(client =>
+        {
+            client.Timeout = TimeSpan.FromHours(2);
+        }).RemoveAllLoggers();
+        services.AddScoped<IYouTubeService>(
+            provider => provider.GetRequiredService<YouTubeService>());
         return services;
     }
 
@@ -134,12 +164,26 @@ public static class ServiceRegistration
         services.AddSingleton(provider => new ThumbnailComposer(
             provider.GetRequiredService<
                 Microsoft.Extensions.Options.IOptions<ThumbnailOptions>>().Value));
+        services.AddHttpClient<OpenAiThumbnailBriefGenerationService>(client =>
+        {
+            client.BaseAddress = new Uri("https://api.openai.com/v1/");
+            client.Timeout = TimeSpan.FromMinutes(2);
+        }).RemoveAllLoggers();
         services.AddHttpClient<OpenAiThumbnailBackgroundGenerationService>(client =>
         {
             client.BaseAddress = new Uri("https://api.openai.com/v1/");
             client.Timeout = TimeSpan.FromMinutes(3);
         }).RemoveAllLoggers();
+        services.AddScoped<FakeThumbnailBriefGenerationService>();
         services.AddScoped<FakeThumbnailBackgroundGenerationService>();
+        services.AddScoped<IThumbnailBriefGenerationService>(provider =>
+            options.Text.Provider.Equals(
+                "Fake",
+                StringComparison.OrdinalIgnoreCase)
+                ? provider.GetRequiredService<
+                    FakeThumbnailBriefGenerationService>()
+                : provider.GetRequiredService<
+                    OpenAiThumbnailBriefGenerationService>());
         services.AddScoped<IThumbnailBackgroundGenerationService>(provider =>
             options.Background.Provider.Equals(
                 "Fake",
@@ -331,20 +375,31 @@ public static class ServiceRegistration
 
         if (options.Width <= 0 ||
             options.Height <= 0 ||
-            options.Width % 16 != 0 ||
-            options.Height % 16 != 0)
+            options.InstagramWidth <= 0 ||
+            options.InstagramHeight <= 0)
         {
             throw new InvalidOperationException(
-                "Thumbnail:Width e Thumbnail:Height devem ser positivos e múltiplos de 16.");
+                "As dimensões finais das thumbnails devem ser positivas.");
         }
 
-        var pixels = (long)options.Width * options.Height;
-        var ratio = Math.Max(options.Width, options.Height) /
-                    (double)Math.Min(options.Width, options.Height);
-        if (pixels is < 655_360 or > 8_294_400 || ratio > 3)
+        ValidateImageDimensions(
+            options.Width,
+            options.Height,
+            "Thumbnail:Width e Thumbnail:Height");
+        ValidateImageDimensions(
+            options.InstagramGenerationWidth,
+            options.InstagramGenerationHeight,
+            "Thumbnail:InstagramGenerationWidth e Thumbnail:InstagramGenerationHeight");
+
+        if (options.SafeMarginHorizontal * 2 >= options.Width ||
+            options.SafeMarginVertical * 2 >= options.Height ||
+            options.InstagramSafeMarginHorizontal * 2 >=
+                options.InstagramWidth ||
+            options.InstagramSafeMarginVertical * 2 >=
+                options.InstagramHeight)
         {
             throw new InvalidOperationException(
-                "As dimensões configuradas para a thumbnail não são aceitas pela API de imagens.");
+                "As margens seguras das thumbnails são maiores que a área disponível.");
         }
 
         if (options.MaxLines is < 3 or > 4)
@@ -358,6 +413,28 @@ public static class ServiceRegistration
         {
             throw new InvalidOperationException(
                 "Os tamanhos de fonte configurados para a thumbnail são inválidos.");
+        }
+
+        if (options.Text.Provider.Equals(
+                "OpenAI",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            Require(
+                options.Text.Model,
+                "O modelo da OpenAI para o texto da thumbnail não foi configurado.");
+            if (string.IsNullOrWhiteSpace(options.Text.ApiKey) &&
+                string.IsNullOrWhiteSpace(aiOptions.Text.ApiKey))
+            {
+                throw new InvalidOperationException(
+                    "A chave da OpenAI para o texto da thumbnail não foi configurada.");
+            }
+        }
+        else if (!options.Text.Provider.Equals(
+                     "Fake",
+                     StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Provedor de texto da thumbnail desconhecido: {options.Text.Provider}.");
         }
 
         if (options.Background.Provider.Equals(
@@ -388,6 +465,68 @@ public static class ServiceRegistration
         {
             throw new InvalidOperationException(
                 "Thumbnail:Background:Quality deve ser low, medium, high ou auto.");
+        }
+    }
+
+    public static void ValidateYouTube(YouTubeOptions options)
+    {
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        var hasAnyCredential =
+            !string.IsNullOrWhiteSpace(options.ClientId) ||
+            !string.IsNullOrWhiteSpace(options.ClientSecret);
+        if (hasAnyCredential)
+        {
+            Require(
+                options.ClientId,
+                "YouTube:ClientId não foi configurado.");
+            Require(
+                options.ClientSecret,
+                "YouTube:ClientSecret não foi configurado.");
+            if (!Uri.TryCreate(
+                    options.RedirectUri,
+                    UriKind.Absolute,
+                    out var redirectUri) ||
+                redirectUri.Scheme is not ("http" or "https"))
+            {
+                throw new InvalidOperationException(
+                    "YouTube:RedirectUri deve ser uma URL HTTP ou HTTPS absoluta.");
+            }
+        }
+
+        if (!new[] { "private", "unlisted", "public" }.Contains(
+                options.PrivacyStatus,
+                StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "YouTube:PrivacyStatus deve ser private, unlisted ou public.");
+        }
+    }
+
+    private static void ValidateImageDimensions(
+        int width,
+        int height,
+        string optionNames)
+    {
+        if (width <= 0 ||
+            height <= 0 ||
+            width % 16 != 0 ||
+            height % 16 != 0)
+        {
+            throw new InvalidOperationException(
+                $"{optionNames} devem ser positivos e múltiplos de 16.");
+        }
+
+        var pixels = (long)width * height;
+        var ratio = Math.Max(width, height) /
+                    (double)Math.Min(width, height);
+        if (pixels is < 655_360 or > 8_294_400 || ratio > 3)
+        {
+            throw new InvalidOperationException(
+                $"{optionNames} não são aceitos pela API de imagens.");
         }
     }
 

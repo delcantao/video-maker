@@ -11,6 +11,7 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
     public DbSet<Scene> Scenes => Set<Scene>();
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<ProjectJob> Jobs => Set<ProjectJob>();
+    public DbSet<YouTubeCredential> YouTubeCredentials => Set<YouTubeCredential>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -25,6 +26,14 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
             entity.Property(x => x.ThumbnailQuestion).HasMaxLength(300);
             entity.Property(x => x.ThumbnailProvider).HasMaxLength(80);
             entity.Property(x => x.ThumbnailModel).HasMaxLength(120);
+            entity.Property(x => x.InstagramThumbnailPath).HasMaxLength(500);
+            entity.Property(x => x.InstagramThumbnailBackgroundPath).HasMaxLength(500);
+            entity.Property(x => x.InstagramThumbnailQuestion).HasMaxLength(300);
+            entity.Property(x => x.InstagramThumbnailProvider).HasMaxLength(80);
+            entity.Property(x => x.InstagramThumbnailModel).HasMaxLength(120);
+            entity.Property(x => x.YouTubeVideoId).HasMaxLength(32);
+            entity.Property(x => x.YouTubeUrl).HasMaxLength(500);
+            entity.Property(x => x.YouTubeUploadWarning).HasMaxLength(1_000);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
             entity.HasIndex(x => x.CreatedAt);
             entity.HasOne(x => x.Script)
@@ -91,6 +100,17 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
             entity.Property(x => x.Error).HasMaxLength(4_000);
             entity.HasIndex(x => new { x.Status, x.AvailableAt, x.CreatedAt });
+        });
+
+        modelBuilder.Entity<YouTubeCredential>(entity =>
+        {
+            entity.ToTable("YouTubeCredentials");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ProtectedAccessToken).HasMaxLength(8_000);
+            entity.Property(x => x.ProtectedRefreshToken).HasMaxLength(8_000);
+            entity.Property(x => x.Scope).HasMaxLength(1_000);
+            entity.Property(x => x.TokenType).HasMaxLength(40);
+            entity.HasIndex(x => x.UpdatedAt);
         });
     }
 }

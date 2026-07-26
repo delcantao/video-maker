@@ -18,6 +18,7 @@ public sealed class ProjectPipeline(
     IStockMediaService stockMedia,
     IVideoRenderer renderer,
     IThumbnailGenerationService thumbnails,
+    IYouTubeService youTube,
     LocalFileStorage storage,
     IOptions<AiProviderOptions> aiOptions,
     IOptions<SceneGenerationOptions> sceneGenerationOptions,
@@ -53,7 +54,10 @@ public sealed class ProjectPipeline(
                 await db.SaveChangesAsync(cancellationToken);
                 await GenerateScriptAsync(project, cancellationToken);
                 await GenerateScenesAsync(project, cancellationToken);
-                await GenerateThumbnailAsync(project, cancellationToken);
+                await GenerateThumbnailAsync(
+                    project,
+                    ThumbnailFormat.YouTube,
+                    cancellationToken);
                 await GenerateAudioAsync(project, missingOnly: false, cancellationToken);
                 await GenerateAssetsAsync(project, missingOnly: false, cancellationToken);
                 project.Status = ProjectStatus.WaitingApproval;
@@ -61,7 +65,10 @@ public sealed class ProjectPipeline(
                 break;
             case JobType.GenerateScript:
                 await GenerateScriptAsync(project, cancellationToken);
-                await GenerateThumbnailAsync(project, cancellationToken);
+                await GenerateThumbnailAsync(
+                    project,
+                    ThumbnailFormat.YouTube,
+                    cancellationToken);
                 project.Status = ProjectStatus.Draft;
                 break;
             case JobType.GenerateScenes:
@@ -78,7 +85,21 @@ public sealed class ProjectPipeline(
                 project.ProgressPercent = 90;
                 break;
             case JobType.GenerateThumbnail:
-                await GenerateThumbnailAsync(project, cancellationToken);
+                await GenerateThumbnailAsync(
+                    project,
+                    ThumbnailFormat.YouTube,
+                    cancellationToken);
+                project.Status = project.FinalVideoPath is not null
+                    ? ProjectStatus.Completed
+                    : project.Scenes.Count > 0
+                        ? ProjectStatus.WaitingApproval
+                        : ProjectStatus.Draft;
+                break;
+            case JobType.GenerateInstagramThumbnail:
+                await GenerateThumbnailAsync(
+                    project,
+                    ThumbnailFormat.Instagram,
+                    cancellationToken);
                 project.Status = project.FinalVideoPath is not null
                     ? ProjectStatus.Completed
                     : project.Scenes.Count > 0
@@ -106,6 +127,11 @@ public sealed class ProjectPipeline(
                 project.Status = ProjectStatus.Completed;
                 project.ProgressPercent = 100;
                 break;
+            case JobType.UploadYouTube:
+                await UploadToYouTubeAsync(project, cancellationToken);
+                project.Status = ProjectStatus.Completed;
+                project.ProgressPercent = 100;
+                break;
             default:
                 throw new ArgumentOutOfRangeException(
                     nameof(job.Type),
@@ -119,6 +145,7 @@ public sealed class ProjectPipeline(
 
     private async Task GenerateThumbnailAsync(
         VideoProject project,
+        ThumbnailFormat format,
         CancellationToken cancellationToken)
     {
         if (!_thumbnailOptions.Enabled)
@@ -136,6 +163,7 @@ public sealed class ProjectPipeline(
             new ThumbnailGenerationRequest
             {
                 ProjectId = project.Id,
+                Format = format,
                 OriginalQuestion = project.OriginalQuestion,
                 VideoTitle = project.Script.Title,
                 Script = project.Script.FullText,
@@ -147,14 +175,76 @@ public sealed class ProjectPipeline(
             },
             cancellationToken);
 
-        project.ThumbnailPath = result.ThumbnailFilePath;
-        project.ThumbnailBackgroundPath = result.BackgroundFilePath;
-        project.ThumbnailQuestion = result.Question;
-        project.ThumbnailProvider = result.Provider;
-        project.ThumbnailModel = result.Model;
+        if (format == ThumbnailFormat.Instagram)
+        {
+            project.InstagramThumbnailPath = result.ThumbnailFilePath;
+            project.InstagramThumbnailBackgroundPath = result.BackgroundFilePath;
+            project.InstagramThumbnailQuestion = result.Question;
+            project.InstagramThumbnailProvider = result.Provider;
+            project.InstagramThumbnailModel = result.Model;
+        }
+        else
+        {
+            project.ThumbnailPath = result.ThumbnailFilePath;
+            project.ThumbnailBackgroundPath = result.BackgroundFilePath;
+            project.ThumbnailQuestion = result.Question;
+            project.ThumbnailProvider = result.Provider;
+            project.ThumbnailModel = result.Model;
+        }
         project.ProgressPercent = Math.Max(project.ProgressPercent, 48);
         project.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task UploadToYouTubeAsync(
+        VideoProject project,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(project.FinalVideoPath))
+        {
+            throw new InvalidOperationException(
+                "Renderize o vídeo antes de enviá-lo ao YouTube.");
+        }
+
+        if (!youTube.IsConfigured)
+        {
+            throw new InvalidOperationException(
+                "Configure o OAuth do YouTube antes de publicar.");
+        }
+
+        project.Status = ProjectStatus.Publishing;
+        project.LastError = null;
+        project.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+
+        var result = await youTube.PublishAsync(
+            new YouTubePublishRequest
+            {
+                ProjectId = project.Id,
+                Title = project.Script?.Title ?? project.Title,
+                Description = BuildYouTubeDescription(project),
+                VideoFilePath = project.FinalVideoPath,
+                ThumbnailFilePath = project.ThumbnailPath,
+                ExistingVideoId = project.YouTubeVideoId
+            },
+            cancellationToken);
+        project.YouTubeVideoId = result.VideoId;
+        project.YouTubeUrl = result.VideoUrl;
+        project.YouTubeUploadedAt = result.UploadedAt;
+        project.YouTubeThumbnailUploaded = result.ThumbnailUploaded;
+        project.YouTubeUploadWarning = result.Warning;
+    }
+
+    private static string BuildYouTubeDescription(VideoProject project)
+    {
+        var sections = new[]
+        {
+            $"Pergunta: {project.OriginalQuestion}",
+            project.Script?.FullText
+        };
+        return string.Join(
+            "\n\n",
+            sections.Where(value => !string.IsNullOrWhiteSpace(value)));
     }
 
     private async Task GenerateScriptAsync(

@@ -9,10 +9,6 @@ public interface ITextGenerationService
     Task<IReadOnlyList<GeneratedScene>> GenerateScenesAsync(
         SceneGenerationRequest request,
         CancellationToken cancellationToken);
-
-    Task<GeneratedThumbnailBrief> GenerateThumbnailBriefAsync(
-        ThumbnailBriefGenerationRequest request,
-        CancellationToken cancellationToken);
 }
 
 public sealed class ScriptGenerationRequest
@@ -70,6 +66,13 @@ public sealed class GeneratedThumbnailBrief
     public string Theme { get; set; } = "";
     public IReadOnlyList<string> VisualElements { get; set; } = [];
     public IReadOnlyList<string> HighlightedWords { get; set; } = [];
+}
+
+public interface IThumbnailBriefGenerationService
+{
+    Task<GeneratedThumbnailBrief> GenerateAsync(
+        ThumbnailBriefGenerationRequest request,
+        CancellationToken cancellationToken);
 }
 
 public interface ITextToSpeechService
@@ -190,6 +193,7 @@ public interface IThumbnailGenerationService
 public sealed class ThumbnailGenerationRequest
 {
     public Guid ProjectId { get; set; }
+    public ThumbnailFormat Format { get; set; } = ThumbnailFormat.YouTube;
     public string OriginalQuestion { get; set; } = "";
     public string VideoTitle { get; set; } = "";
     public string Script { get; set; } = "";
@@ -204,6 +208,48 @@ public sealed class ThumbnailGenerationResult
     public string Provider { get; set; } = "";
     public string Model { get; set; } = "";
     public string? ExternalRequestId { get; set; }
+}
+
+public enum ThumbnailFormat
+{
+    YouTube,
+    Instagram
+}
+
+public interface IYouTubeService
+{
+    bool IsConfigured { get; }
+
+    string CreateAuthorizationUrl(string state);
+
+    Task CompleteAuthorizationAsync(
+        string authorizationCode,
+        CancellationToken cancellationToken);
+
+    Task<bool> IsConnectedAsync(CancellationToken cancellationToken);
+
+    Task<YouTubePublishResult> PublishAsync(
+        YouTubePublishRequest request,
+        CancellationToken cancellationToken);
+}
+
+public sealed class YouTubePublishRequest
+{
+    public Guid ProjectId { get; set; }
+    public string Title { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string VideoFilePath { get; set; } = "";
+    public string? ThumbnailFilePath { get; set; }
+    public string? ExistingVideoId { get; set; }
+}
+
+public sealed class YouTubePublishResult
+{
+    public string VideoId { get; set; } = "";
+    public string VideoUrl { get; set; } = "";
+    public DateTimeOffset UploadedAt { get; set; }
+    public bool ThumbnailUploaded { get; set; }
+    public string? Warning { get; set; }
 }
 
 public interface IVideoRenderer

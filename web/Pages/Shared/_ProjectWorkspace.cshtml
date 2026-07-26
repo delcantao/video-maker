@@ -38,6 +38,55 @@
                     disabled="@(!Model.CanRender)">
                 @(Model.Status == ProjectStatus.Rendering ? "Renderizando…" : "Renderizar vídeo")
             </button>
+            @if (!Model.YouTubeConfigured)
+            {
+                <button class="youtube-button"
+                        type="button"
+                        disabled
+                        title="Configure YouTube__ClientId, YouTube__ClientSecret e YouTube__RedirectUri.">
+                    YouTube não configurado
+                </button>
+            }
+            else if (!Model.YouTubeConnected)
+            {
+                <a class="youtube-button"
+                   href="/youtube/oauth/connect?projectId=@Model.Id">
+                    Conectar YouTube
+                </a>
+            }
+            else if (!string.IsNullOrWhiteSpace(Model.YouTubeUrl) &&
+                     Model.YouTubeThumbnailUploaded)
+            {
+                <a class="youtube-button"
+                   href="@Model.YouTubeUrl"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                    Abrir no YouTube ↗
+                </a>
+            }
+            else
+            {
+                <button class="youtube-button"
+                        hx-post="/projects/@Model.Id/upload-youtube"
+                        hx-swap="none"
+                        hx-disabled-elt="this"
+                        hx-on::after-request="htmx.trigger('#workspace', 'refresh')"
+                        title="@(Model.FinalVideoPath is null ? "Renderize o vídeo primeiro." : "O envio usa a visibilidade privada configurada.")"
+                        disabled="@(!Model.CanUploadToYouTube)">
+                    @(Model.Status == ProjectStatus.Publishing
+                        ? "Enviando ao YouTube…"
+                        : string.IsNullOrWhiteSpace(Model.YouTubeUrl)
+                            ? "Subir para o YouTube"
+                            : "Reenviar thumbnail")
+                </button>
+            }
+            <button class="danger-button"
+                    hx-post="/projects/@Model.Id/delete"
+                    hx-swap="none"
+                    hx-confirm="Tem certeza que deseja excluir este projeto? O projeto, as cenas e todos os arquivos gerados serão removidos."
+                    hx-disabled-elt="this">
+                Excluir projeto
+            </button>
             @if (!string.IsNullOrWhiteSpace(Model.RenderBlockReason))
             {
                 <span class="render-block-reason" role="status">
@@ -63,6 +112,14 @@
         <div class="error-banner">
             <strong>O pipeline parou nesta etapa.</strong>
             <span>@Model.LastError</span>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Model.YouTubeUploadWarning))
+    {
+        <div class="warning-banner">
+            <strong>O vídeo está no YouTube, mas há uma pendência.</strong>
+            <span>@Model.YouTubeUploadWarning</span>
         </div>
     }
 
@@ -111,6 +168,55 @@
                     hx-disabled-elt="this"
                     hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
                 Gerar thumbnail
+            </button>
+        </section>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Model.InstagramThumbnailPath))
+    {
+        <section class="thumbnail-result instagram-thumbnail-result">
+            <div class="thumbnail-preview instagram-thumbnail-preview">
+                <img src="/media/@Model.InstagramThumbnailPath?v=@Model.UpdatedAt.ToUnixTimeMilliseconds()"
+                     alt="Capa do Instagram: @Model.InstagramThumbnailQuestion" />
+            </div>
+            <div class="thumbnail-copy">
+                <span class="eyebrow">INSTAGRAM · 4:5</span>
+                <h2>@Model.InstagramThumbnailQuestion</h2>
+                <p>
+                    Capa 1080×1350 gerada por
+                    @ProviderLabel(Model.InstagramThumbnailProvider, Model.InstagramThumbnailModel).
+                </p>
+                <div class="thumbnail-actions">
+                    <a class="primary-button"
+                       href="/media/@Model.InstagramThumbnailPath"
+                       download="thumbnail-instagram.png">
+                        Download PNG ↓
+                    </a>
+                    <button class="secondary-button"
+                            hx-post="/projects/@Model.Id/generate-instagram-thumbnail"
+                            hx-swap="none"
+                            hx-disabled-elt="this"
+                            hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                        Gerar outra
+                    </button>
+                </div>
+            </div>
+        </section>
+    }
+    else if (!string.IsNullOrWhiteSpace(Model.Script))
+    {
+        <section class="thumbnail-empty instagram-thumbnail-empty">
+            <div>
+                <span class="eyebrow">INSTAGRAM · 4:5</span>
+                <h2>Crie uma capa para o feed</h2>
+                <p>Gera uma saída vertical 1080×1350 sem alterar a thumbnail do YouTube.</p>
+            </div>
+            <button class="secondary-button"
+                    hx-post="/projects/@Model.Id/generate-instagram-thumbnail"
+                    hx-swap="none"
+                    hx-disabled-elt="this"
+                    hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                Gerar capa Instagram
             </button>
         </section>
     }
@@ -364,6 +470,7 @@
         ProjectStatus.Generating => "Gerando conteúdo",
         ProjectStatus.WaitingApproval => "Pronto para revisão",
         ProjectStatus.Rendering => "Renderizando",
+        ProjectStatus.Publishing => "Enviando ao YouTube",
         ProjectStatus.Completed => "Concluído",
         _ => "Erro"
     };

@@ -76,37 +76,6 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
         }).ToArray();
     }
 
-    public async Task<GeneratedThumbnailBrief> GenerateThumbnailBriefAsync(
-        ThumbnailBriefGenerationRequest request,
-        CancellationToken cancellationToken)
-    {
-        await DelayAsync(cancellationToken);
-        var topic = NormalizeQuestion(request.VideoTitle);
-        var words = WordSeparator()
-            .Split(topic)
-            .Where(word => word.Length > 0)
-            .Take(8)
-            .ToArray();
-        var compactTopic = string.Join(' ', words);
-        var highlighted = words
-            .OrderByDescending(word => word.Length)
-            .Take(2)
-            .ToArray();
-
-        return new GeneratedThumbnailBrief
-        {
-            Question = $"O que realmente explica {compactTopic}?",
-            Theme = topic,
-            VisualElements =
-            [
-                topic,
-                "profundidade cinematográfica",
-                "elementos educativos relacionados ao assunto"
-            ],
-            HighlightedWords = highlighted
-        };
-    }
-
     private async Task DelayAsync(CancellationToken cancellationToken)
     {
         if (_delayMilliseconds > 0)

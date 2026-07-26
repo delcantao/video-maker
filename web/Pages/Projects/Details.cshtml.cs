@@ -12,7 +12,8 @@ namespace VideoMaker.Web.Pages.Projects;
 
 public sealed class DetailsModel(
     VideoMakerDbContext db,
-    ProviderDiagnostics providerDiagnostics) : PageModel
+    ProviderDiagnostics providerDiagnostics,
+    IYouTubeService youTube) : PageModel
 {
     private static readonly JsonSerializerOptions SourceJsonOptions = new()
     {
@@ -107,6 +108,15 @@ public sealed class DetailsModel(
             ? ActiveJobsMessage(activeJobs)
             : RenderReadiness.FindIssue(project.Scenes);
         var canRender = renderBlockReason is null;
+        var youTubeConnected = await youTube.IsConnectedAsync(
+            cancellationToken);
+        var canUploadToYouTube =
+            youTube.IsConfigured &&
+            youTubeConnected &&
+            !isBusy &&
+            !string.IsNullOrWhiteSpace(project.FinalVideoPath) &&
+            (string.IsNullOrWhiteSpace(project.YouTubeVideoId) ||
+             !project.YouTubeThumbnailUploaded);
 
         return new ProjectWorkspaceViewModel(
             project.Id,
@@ -121,6 +131,16 @@ public sealed class DetailsModel(
             project.ThumbnailQuestion,
             project.ThumbnailProvider,
             project.ThumbnailModel,
+            project.InstagramThumbnailPath,
+            project.InstagramThumbnailQuestion,
+            project.InstagramThumbnailProvider,
+            project.InstagramThumbnailModel,
+            youTube.IsConfigured,
+            youTubeConnected,
+            project.YouTubeUrl,
+            project.YouTubeThumbnailUploaded,
+            project.YouTubeUploadWarning,
+            canUploadToYouTube,
             project.Script?.FullText,
             providerDiagnostics,
             scenes,
@@ -170,7 +190,9 @@ public sealed class DetailsModel(
         JobType.GenerateAudio => "gerar áudios",
         JobType.GenerateAssets => "gerar visuais",
         JobType.GenerateThumbnail => "gerar thumbnail",
+        JobType.GenerateInstagramThumbnail => "gerar capa do Instagram",
         JobType.Render => "renderizar vídeo",
+        JobType.UploadYouTube => "enviar ao YouTube",
         JobType.RegenerateSceneAudio => "regenerar áudio",
         JobType.RegenerateSceneVisual => "regenerar visual",
         _ => "regenerar cena"

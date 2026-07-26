@@ -44,9 +44,25 @@ public static class ApiEndpoints
         endpoints.MapPost("/projects/{id:guid}/generate-thumbnail",
             (Guid id, VideoMakerDbContext db, CancellationToken token) =>
                 QueueProjectJobAsync(id, JobType.GenerateThumbnail, db, token));
+        endpoints.MapPost("/projects/{id:guid}/generate-instagram-thumbnail",
+            (Guid id, VideoMakerDbContext db, CancellationToken token) =>
+                QueueProjectJobAsync(
+                    id,
+                    JobType.GenerateInstagramThumbnail,
+                    db,
+                    token));
         endpoints.MapPost("/projects/{id:guid}/render",
             (Guid id, VideoMakerDbContext db, CancellationToken token) =>
                 QueueProjectJobAsync(id, JobType.Render, db, token));
+        endpoints.MapPost(
+            "/projects/{id:guid}/upload-youtube",
+            QueueYouTubeUploadAsync);
+        endpoints.MapPost(
+            "/projects/{id:guid}/delete",
+            DeleteProjectAsync);
+        endpoints.MapDelete(
+            "/projects/{id:guid}",
+            DeleteProjectAsync);
 
         endpoints.MapPost("/scene/{id:guid}/regenerate",
             (Guid id, VideoMakerDbContext db, CancellationToken token) =>
@@ -58,6 +74,7 @@ public static class ApiEndpoints
             (Guid id, VideoMakerDbContext db, CancellationToken token) =>
                 QueueSceneJobAsync(id, JobType.RegenerateSceneVisual, db, token));
         endpoints.MapPut("/scene/{id:guid}", UpdateSceneAsync);
+        endpoints.MapYouTubeOAuth();
         return endpoints;
     }
 
@@ -180,6 +197,16 @@ public static class ApiEndpoints
             project.ThumbnailQuestion,
             project.ThumbnailProvider,
             project.ThumbnailModel,
+            project.InstagramThumbnailPath,
+            project.InstagramThumbnailBackgroundPath,
+            project.InstagramThumbnailQuestion,
+            project.InstagramThumbnailProvider,
+            project.InstagramThumbnailModel,
+            project.YouTubeVideoId,
+            project.YouTubeUrl,
+            project.YouTubeUploadedAt,
+            project.YouTubeThumbnailUploaded,
+            project.YouTubeUploadWarning,
             project.LastError,
             Script = project.Script?.FullText,
             ScriptDetails = project.Script is null
@@ -280,18 +307,143 @@ public static class ApiEndpoints
 
         var job = new ProjectJob { ProjectId = projectId, Type = type };
         db.Jobs.Add(job);
-        project.Status = type == JobType.Render
-            ? ProjectStatus.Rendering
-            : ProjectStatus.Generating;
-        if (type is not JobType.Render and not JobType.GenerateThumbnail)
+        project.Status = type switch
+        {
+            JobType.Render => ProjectStatus.Rendering,
+            JobType.UploadYouTube => ProjectStatus.Publishing,
+            _ => ProjectStatus.Generating
+        };
+        if (type is not JobType.Render and
+            not JobType.GenerateThumbnail and
+            not JobType.GenerateInstagramThumbnail and
+            not JobType.UploadYouTube)
         {
             project.FinalVideoPath = null;
+        }
+
+        if (type == JobType.Render)
+        {
+            project.YouTubeVideoId = null;
+            project.YouTubeUrl = null;
+            project.YouTubeUploadedAt = null;
+            project.YouTubeThumbnailUploaded = false;
+            project.YouTubeUploadWarning = null;
         }
 
         project.LastError = null;
         project.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         return Results.Accepted(value: new { job.Id, Status = job.Status.ToString() });
+    }
+
+    private static async Task<IResult> QueueYouTubeUploadAsync(
+        Guid id,
+        VideoMakerDbContext db,
+        IYouTubeService youTube,
+        CancellationToken cancellationToken)
+    {
+        if (!youTube.IsConfigured)
+        {
+            return Results.Conflict(new
+            {
+                error =
+                    "Configure o Client ID, Client Secret e Redirect URI do YouTube."
+            });
+        }
+
+        if (!await youTube.IsConnectedAsync(cancellationToken))
+        {
+            return Results.Conflict(new
+            {
+                error = "Conecte uma conta do YouTube antes de publicar."
+            });
+        }
+
+        var project = await db.Projects
+            .AsNoTracking()
+            .SingleOrDefaultAsync(
+                item => item.Id == id,
+                cancellationToken);
+        if (project is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (string.IsNullOrWhiteSpace(project.FinalVideoPath))
+        {
+            return Results.Conflict(new
+            {
+                error = "Renderize o vídeo antes de enviá-lo ao YouTube."
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(project.YouTubeVideoId) &&
+            project.YouTubeThumbnailUploaded)
+        {
+            return Results.Conflict(new
+            {
+                error = "Este vídeo já foi enviado ao YouTube."
+            });
+        }
+
+        return await QueueProjectJobAsync(
+            id,
+            JobType.UploadYouTube,
+            db,
+            cancellationToken);
+    }
+
+    private static async Task<IResult> DeleteProjectAsync(
+        Guid id,
+        HttpRequest request,
+        HttpResponse response,
+        VideoMakerDbContext db,
+        LocalFileStorage storage,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var project = await db.Projects
+            .Include(item => item.Jobs)
+            .SingleOrDefaultAsync(
+                item => item.Id == id,
+                cancellationToken);
+        if (project is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (project.Jobs.Any(job => job.Status == JobStatus.Running))
+        {
+            return Results.Conflict(new
+            {
+                error =
+                    "Aguarde a tarefa em processamento terminar antes de excluir o projeto."
+            });
+        }
+
+        db.Projects.Remove(project);
+        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            storage.DeleteProject(id);
+        }
+        catch (Exception exception)
+        {
+            loggerFactory
+                .CreateLogger("ProjectDeletion")
+                .LogWarning(
+                    exception,
+                    "O projeto {ProjectId} foi removido do banco, mas alguns arquivos não puderam ser apagados.",
+                    id);
+        }
+
+        if (request.Headers.ContainsKey("HX-Request"))
+        {
+            response.Headers.Append("HX-Redirect", "/app/projects");
+            return Results.NoContent();
+        }
+
+        return Results.Redirect("/app/projects");
     }
 
     private static async Task<IResult> QueueSceneJobAsync(

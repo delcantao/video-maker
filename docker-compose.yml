@@ -30,12 +30,25 @@ x-ai-environment: &ai-environment
   Thumbnail__Enabled: ${Thumbnail__Enabled:-true}
   Thumbnail__Width: ${Thumbnail__Width:-1280}
   Thumbnail__Height: ${Thumbnail__Height:-720}
+  Thumbnail__InstagramWidth: ${Thumbnail__InstagramWidth:-1080}
+  Thumbnail__InstagramHeight: ${Thumbnail__InstagramHeight:-1350}
+  Thumbnail__InstagramGenerationWidth: ${Thumbnail__InstagramGenerationWidth:-1088}
+  Thumbnail__InstagramGenerationHeight: ${Thumbnail__InstagramGenerationHeight:-1360}
   Thumbnail__FontPath: ${Thumbnail__FontPath:-fonts/bebas-neue/BebasNeue-Regular.ttf}
   Thumbnail__MaxLines: ${Thumbnail__MaxLines:-4}
+  Thumbnail__Text__Provider: ${Thumbnail__Text__Provider:-OpenAI}
+  Thumbnail__Text__Model: ${Thumbnail__Text__Model:-gpt-5-nano}
+  Thumbnail__Text__ApiKey: ${Thumbnail__Text__ApiKey:-}
   Thumbnail__Background__Provider: ${Thumbnail__Background__Provider:-OpenAI}
   Thumbnail__Background__Model: ${Thumbnail__Background__Model:-gpt-image-2}
   Thumbnail__Background__ApiKey: ${Thumbnail__Background__ApiKey:-}
   Thumbnail__Background__Quality: ${Thumbnail__Background__Quality:-medium}
+  YouTube__Enabled: ${YouTube__Enabled:-true}
+  YouTube__ClientId: ${YouTube__ClientId:-}
+  YouTube__ClientSecret: ${YouTube__ClientSecret:-}
+  YouTube__RedirectUri: ${YouTube__RedirectUri:-http://localhost:8080/youtube/oauth/callback}
+  YouTube__PrivacyStatus: ${YouTube__PrivacyStatus:-private}
+  YouTube__CategoryId: ${YouTube__CategoryId:-27}
   Ffmpeg__Transition__Enabled: ${Ffmpeg__Transition__Enabled:-true}
   Ffmpeg__Transition__Type: ${Ffmpeg__Transition__Type:-fade}
   Ffmpeg__Transition__DurationSeconds: ${Ffmpeg__Transition__DurationSeconds:-0.6}

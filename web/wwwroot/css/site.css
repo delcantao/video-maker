@@ -236,6 +236,8 @@ input::placeholder {
 
 .primary-button,
 .secondary-button,
+.youtube-button,
+.danger-button,
 .text-button,
 .icon-button {
     display: inline-flex;
@@ -280,6 +282,36 @@ input::placeholder {
 .secondary-button:hover:not([disabled]) {
     border-color: #575c6d;
     background: var(--surface-soft);
+}
+
+.youtube-button,
+.danger-button {
+    min-height: 43px;
+    padding: 0 16px;
+    border: 1px solid rgba(255, 90, 95, .28);
+    border-radius: 12px;
+    font-size: .82rem;
+    font-weight: 700;
+}
+
+.youtube-button {
+    color: #fff;
+    background: rgba(255, 0, 0, .82);
+}
+
+.youtube-button:hover:not([disabled]) {
+    border-color: rgba(255, 130, 130, .7);
+    background: #f10e18;
+}
+
+.danger-button {
+    color: #ff9aa7;
+    background: rgba(255, 74, 93, .07);
+}
+
+.danger-button:hover:not([disabled]) {
+    border-color: rgba(255, 125, 141, .55);
+    background: rgba(255, 74, 93, .14);
 }
 
 .trust-row {
@@ -428,7 +460,8 @@ input::placeholder {
 }
 
 .status-generating,
-.status-rendering {
+.status-rendering,
+.status-publishing {
     border-color: rgba(156, 124, 255, .25);
     color: var(--violet-bright);
     background: rgba(156, 124, 255, .1);
@@ -632,6 +665,19 @@ input::placeholder {
     font-size: .82rem;
 }
 
+.warning-banner {
+    display: flex;
+    gap: 8px;
+    flex-direction: column;
+    margin-bottom: 22px;
+    padding: 16px 18px;
+    border: 1px solid rgba(255, 184, 107, .28);
+    border-radius: 13px;
+    color: #ffd19c;
+    background: rgba(255, 184, 107, .08);
+    font-size: .82rem;
+}
+
 .thumbnail-result {
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(280px, .55fr);
@@ -657,6 +703,20 @@ input::placeholder {
     width: 100%;
     height: 100%;
     object-fit: cover;
+}
+
+.instagram-thumbnail-result {
+    grid-template-columns: minmax(260px, .58fr) minmax(280px, 1fr);
+}
+
+.instagram-thumbnail-preview {
+    width: min(100%, 430px);
+    aspect-ratio: 4 / 5;
+    justify-self: center;
+}
+
+.instagram-thumbnail-empty {
+    border-color: rgba(78, 215, 208, .28);
 }
 
 .thumbnail-copy h2 {
@@ -1140,6 +1200,27 @@ summary::-webkit-details-marker {
     left: 10%;
     height: 1px;
     background: linear-gradient(90deg, transparent, var(--line-bright), transparent);
+}
+
+@media (max-width: 1400px) {
+    .workspace-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .workspace-header h1 {
+        max-width: 100%;
+    }
+
+    .workspace-actions {
+        width: 100%;
+        justify-content: flex-start;
+    }
+
+    .render-block-reason {
+        max-width: none;
+        text-align: left;
+    }
 }
 
 @media (max-width: 980px) {

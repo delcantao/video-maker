@@ -28,19 +28,34 @@ public sealed class ThumbnailComposer(ThumbnailOptions options)
         string question,
         IReadOnlyList<string> highlightedWords,
         string outputPath,
+        CancellationToken cancellationToken) =>
+        await ComposeAsync(
+            backgroundBytes,
+            question,
+            highlightedWords,
+            outputPath,
+            options.YouTubeCanvas(),
+            cancellationToken);
+
+    public async Task ComposeAsync(
+        byte[] backgroundBytes,
+        string question,
+        IReadOnlyList<string> highlightedWords,
+        string outputPath,
+        ThumbnailCanvas canvas,
         CancellationToken cancellationToken)
     {
         using var image = Image.Load<Rgba32>(backgroundBytes);
         image.Mutate(context => context.Resize(new ResizeOptions
         {
-            Size = new Size(options.Width, options.Height),
+            Size = new Size(canvas.Width, canvas.Height),
             Mode = ResizeMode.Crop,
             Position = AnchorPositionMode.Center
         }));
 
         var fontFamily = LoadFontFamily();
         var text = NormalizeQuestion(question).ToUpperInvariant();
-        var layout = CreateLayout(fontFamily, text);
+        var layout = CreateLayout(fontFamily, text, canvas);
         var highlightTokens = CreateHighlightTokens(highlightedWords);
         var textColor = ParseColor(options.TextColor, nameof(options.TextColor));
         var highlightColor = ParseColor(
@@ -52,10 +67,10 @@ public sealed class ThumbnailComposer(ThumbnailOptions options)
 
         var panelPadding = 34f;
         var panelTop = Math.Max(
-            options.SafeMarginVertical,
+            canvas.SafeMarginVertical,
             layout.Top - panelPadding);
         var panelBottom = Math.Min(
-            options.Height - options.SafeMarginVertical,
+            canvas.Height - canvas.SafeMarginVertical,
             layout.Top + layout.TotalHeight + panelPadding);
 
         image.Mutate(context =>
@@ -63,16 +78,16 @@ public sealed class ThumbnailComposer(ThumbnailOptions options)
             context.Fill(
                 new Color(new Rgba32(0, 0, 0, 54)),
                 new RectangleF(
-                    options.SafeMarginHorizontal / 2f,
+                    canvas.SafeMarginHorizontal / 2f,
                     panelTop,
-                    options.Width - options.SafeMarginHorizontal,
+                    canvas.Width - canvas.SafeMarginHorizontal,
                     panelBottom - panelTop));
 
             for (var lineIndex = 0; lineIndex < layout.Lines.Count; lineIndex++)
             {
                 var line = layout.Lines[lineIndex];
                 var y = layout.Top + (lineIndex * layout.LineHeight);
-                var x = (options.Width - line.Width) / 2f;
+                var x = (canvas.Width - line.Width) / 2f;
                 foreach (var token in line.Tokens)
                 {
                     var fillColor = highlightTokens.Contains(NormalizeToken(token.Text))
@@ -106,18 +121,21 @@ public sealed class ThumbnailComposer(ThumbnailOptions options)
         await image.SaveAsPngAsync(outputPath, cancellationToken);
     }
 
-    private TextLayout CreateLayout(FontFamily fontFamily, string text)
+    private TextLayout CreateLayout(
+        FontFamily fontFamily,
+        string text,
+        ThumbnailCanvas canvas)
     {
-        for (var fontSize = options.MaxFontSize;
-             fontSize >= options.MinFontSize;
+        for (var fontSize = canvas.MaxFontSize;
+             fontSize >= canvas.MinFontSize;
              fontSize -= 2)
         {
             var font = fontFamily.CreateFont(fontSize, FontStyle.Regular);
             var lineHeight = Measure("Ágj", font).Height * 1.03f;
-            var lines = Wrap(text, font);
+            var lines = Wrap(text, font, canvas);
             var totalHeight = lines.Count * lineHeight;
             var availableHeight =
-                options.Height - (options.SafeMarginVertical * 2);
+                canvas.Height - (canvas.SafeMarginVertical * 2);
             if (lines.Count <= options.MaxLines && totalHeight <= availableHeight)
             {
                 return new TextLayout(
@@ -125,7 +143,7 @@ public sealed class ThumbnailComposer(ThumbnailOptions options)
                     lines,
                     lineHeight,
                     totalHeight,
-                    (options.Height - totalHeight) / 2f);
+                    (canvas.Height - totalHeight) / 2f);
             }
         }
 
@@ -133,13 +151,16 @@ public sealed class ThumbnailComposer(ThumbnailOptions options)
             "A pergunta gerada ficou longa demais para caber na thumbnail.");
     }
 
-    private IReadOnlyList<TextLine> Wrap(string text, Font font)
+    private IReadOnlyList<TextLine> Wrap(
+        string text,
+        Font font,
+        ThumbnailCanvas canvas)
     {
         var words = text.Split(
             ' ',
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var spaceWidth = Measure(" ", font).Width;
-        var maxWidth = options.Width - (options.SafeMarginHorizontal * 2);
+        var maxWidth = canvas.Width - (canvas.SafeMarginHorizontal * 2);
         var lines = new List<TextLine>();
         var current = new List<TextToken>();
         var currentWidth = 0f;

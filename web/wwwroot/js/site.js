@@ -48,4 +48,23 @@
                 : Math.min(state.scrollLeft, maximumScrollLeft);
         });
     });
+
+    document.addEventListener("htmx:responseError", event => {
+        const xhr = event.detail?.xhr;
+        if (!xhr) {
+            return;
+        }
+
+        let message = "Não foi possível concluir a operação.";
+        try {
+            const payload = JSON.parse(xhr.responseText);
+            message = payload.error || payload.detail || message;
+        } catch {
+            if (xhr.responseText) {
+                message = xhr.responseText;
+            }
+        }
+
+        window.alert(message);
+    });
 })();
