@@ -1,0 +1,21 @@
+@page "/app/shorts"
+@model VideoMaker.Web.Pages.Shorts.IndexModel
+@{
+    ViewData["Title"] = "YouTube Shorts";
+}
+
+<section class="page-shell shorts-page">
+    <div class="page-heading">
+        <div>
+            <span class="eyebrow">AUTOMAÇÃO</span>
+            <h1>Shorts dos comentários</h1>
+            <p>Encontre perguntas do seu canal, agrupe as melhores e transforme-as em novos vídeos.</p>
+        </div>
+        <div class="shorts-heading-status">
+            <span class="status-dot @(Model.Options.Enabled ? "ready" : "idle")"></span>
+            @(Model.Options.Enabled ? "Ciclo automático ativo" : "Ciclo automático desativado")
+        </div>
+    </div>
+
+    <partial name="_Dashboard" model="Model" />
+</section>

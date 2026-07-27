@@ -1,2 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Pgvector" Version="0.3.0" />
+  </ItemGroup>
 </Project>

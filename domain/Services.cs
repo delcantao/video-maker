@@ -22,6 +22,7 @@ public sealed class ScriptGenerationRequest
     public string Style { get; set; } = "educativo, claro e direto";
     public string? Notes { get; set; }
     public string? CharacterSystemPrompt { get; set; }
+    public string? Model { get; set; }
 }
 
 public sealed class GeneratedScript
@@ -45,6 +46,7 @@ public sealed class SceneGenerationRequest
     public int MinSceneDurationSeconds { get; set; } = 5;
     public int MaxSceneDurationSeconds { get; set; } = 8;
     public string VideoFormat { get; set; } = "16:9";
+    public string? Model { get; set; }
 }
 
 public sealed class GeneratedScene
@@ -100,6 +102,7 @@ public sealed class SpeechGenerationRequest
     public double TargetDurationSeconds { get; set; }
     public string? VoiceProvider { get; set; }
     public string? VoiceId { get; set; }
+    public string? Model { get; set; }
 }
 
 public sealed class SpeechGenerationResult
@@ -136,6 +139,7 @@ public sealed class VideoGenerationRequest
     public string AspectRatio { get; set; } = "16:9";
     public string Resolution { get; set; } = "1080p";
     public string? FirstFrameImagePath { get; set; }
+    public string? Model { get; set; }
 }
 
 public sealed class VideoGenerationResult

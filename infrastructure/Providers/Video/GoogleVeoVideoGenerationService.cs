@@ -34,6 +34,9 @@ public sealed class GoogleVeoVideoGenerationService(
         var operation = string.IsNullOrWhiteSpace(request.FirstFrameImagePath)
             ? ApiOperations.TextToVideo
             : ApiOperations.ImageToVideo;
+        var model = string.IsNullOrWhiteSpace(request.Model)
+            ? _options.Model
+            : request.Model.Trim();
         var usage = await ApiUsageSession.StartAsync(
             usageTracker,
             new ApiUsageStart(
@@ -41,7 +44,7 @@ public sealed class GoogleVeoVideoGenerationService(
                 request.SceneId,
                 ApiProviders.GoogleVeo,
                 operation,
-                _options.Model,
+                model,
                 request.Attempt,
                 resolution,
                 _options.GenerateAudio),
@@ -52,6 +55,7 @@ public sealed class GoogleVeoVideoGenerationService(
                 request,
                 duration,
                 resolution,
+                model,
                 usage,
                 cancellationToken);
         }
@@ -72,11 +76,14 @@ public sealed class GoogleVeoVideoGenerationService(
         VideoGenerationRequest request,
         int duration,
         string resolution,
+        string model,
         ApiUsageSession usage,
         CancellationToken cancellationToken)
     {
         var accessToken = await GetAccessTokenAsync(cancellationToken);
-        var endpoint = CreateModelEndpoint("predictLongRunning");
+        var endpoint = CreateModelEndpoint(
+            "predictLongRunning",
+            model);
         var instance = await CreateInstanceAsync(request, cancellationToken);
         var body = new
         {
@@ -112,11 +119,14 @@ public sealed class GoogleVeoVideoGenerationService(
             operationName,
             duration,
             resolution,
+            model,
             "started"));
         var stopwatch = Stopwatch.StartNew();
         var timeout = TimeSpan.FromMinutes(Math.Max(1, _options.TimeoutMinutes));
         var pollInterval = TimeSpan.FromSeconds(Math.Max(1, _options.PollIntervalSeconds));
-        var pollEndpoint = CreateModelEndpoint("fetchPredictOperation");
+        var pollEndpoint = CreateModelEndpoint(
+            "fetchPredictOperation",
+            model);
 
         while (stopwatch.Elapsed < timeout)
         {
@@ -156,12 +166,14 @@ public sealed class GoogleVeoVideoGenerationService(
                 operationName,
                 root,
                 accessToken,
+                model,
                 cancellationToken);
             await usage.CompleteAsync(
                 CreateUsageCompletion(
                     operationName,
                     duration,
                     resolution,
+                    model,
                     "completed"),
                 cancellationToken);
             return result;
@@ -222,6 +234,7 @@ public sealed class GoogleVeoVideoGenerationService(
         string operationName,
         JsonElement root,
         string accessToken,
+        string model,
         CancellationToken cancellationToken)
     {
         if (!root.TryGetProperty("response", out var response))
@@ -284,7 +297,7 @@ public sealed class GoogleVeoVideoGenerationService(
         {
             VideoFilePath = relativePath,
             Provider = "GoogleVeo",
-            Model = _options.Model,
+            Model = model,
             ExternalJobId = operationName,
             DurationSeconds = duration
         };
@@ -350,11 +363,13 @@ public sealed class GoogleVeoVideoGenerationService(
         }
     }
 
-    private string CreateModelEndpoint(string operation)
+    private string CreateModelEndpoint(
+        string operation,
+        string modelName)
     {
         var location = Uri.EscapeDataString(_options.Location);
         var projectId = Uri.EscapeDataString(_options.GoogleProjectId);
-        var model = Uri.EscapeDataString(_options.Model);
+        var model = Uri.EscapeDataString(modelName);
         return
             $"https://{location}-aiplatform.googleapis.com/v1/projects/{projectId}" +
             $"/locations/{location}/publishers/google/models/{model}:{operation}";
@@ -393,11 +408,12 @@ public sealed class GoogleVeoVideoGenerationService(
         string operationName,
         int duration,
         string resolution,
+        string model,
         string state) =>
         new()
         {
             ProviderTaskId = operationName,
-            Model = _options.Model,
+            Model = model,
             GeneratedSeconds = duration,
             GeneratedItems = 1,
             Resolution = resolution,

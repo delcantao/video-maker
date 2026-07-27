@@ -35,7 +35,9 @@ public sealed class ViduQ2VideoGenerationService(
         var prompt = NormalizePrompt(request.Prompt);
         var usesFirstFrame = !string.IsNullOrWhiteSpace(
             request.FirstFrameImagePath);
-        var model = usesFirstFrame
+        var model = !string.IsNullOrWhiteSpace(request.Model)
+            ? request.Model.Trim()
+            : usesFirstFrame
             ? _options.ImageToVideoModel
             : _options.Model;
         var endpoint = usesFirstFrame ? "img2video" : "text2video";

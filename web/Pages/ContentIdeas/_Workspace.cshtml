@@ -1,0 +1,305 @@
+@model VideoMaker.Web.Pages.ContentIdeas.IndexModel
+@{
+    var selected = Model.SelectedIdea;
+}
+<div id="content-ideas-workspace">
+    @if (!string.IsNullOrWhiteSpace(Model.OperationMessage))
+    {
+        <div class="shorts-message @(Model.OperationFailed ? "error" : "success")">
+            @Model.OperationMessage
+        </div>
+    }
+
+    <div class="ideas-layout">
+        <div class="ideas-entry-column">
+            <section class="ideas-card ideas-create-card">
+                <div class="ideas-card-heading">
+                    <div>
+                        <span class="eyebrow">RÁPIDO</span>
+                        <h2>O que vamos explicar?</h2>
+                    </div>
+                    <span class="ideas-ai-chip">IA organiza</span>
+                </div>
+                <form method="post" asp-page-handler="Create"
+                      hx-post="?handler=Create"
+                      hx-target="#content-ideas-workspace"
+                      hx-swap="outerHTML"
+                      hx-disabled-elt="find button, find textarea, find select, find input">
+                    <input type="hidden" asp-for="Input.IdempotencyKey" />
+                    <label class="ideas-main-field">
+                        <span>Ideia</span>
+                        <textarea asp-for="Input.Idea" rows="6"
+                                  maxlength="2000"
+                                  placeholder="Ex.: Como a internet atravessa o oceano?"
+                                  required autofocus></textarea>
+                    </label>
+                    <div class="ideas-form-row">
+                        <label>
+                            <span>Personagem</span>
+                            <select asp-for="Input.CharacterId">
+                                @foreach (var character in Model.Characters)
+                                {
+                                    <option value="@character.Id">@character.Name@(character.IsDefault ? " · padrão" : "")</option>
+                                }
+                            </select>
+                        </label>
+                        <label>
+                            <span>Prioridade</span>
+                            <select asp-for="Input.Priority">
+                                <option value="@ContentPriority.Normal">Normal</option>
+                                <option value="@ContentPriority.High">Alta</option>
+                                <option value="@ContentPriority.Mandatory">Obrigatória</option>
+                            </select>
+                        </label>
+                    </div>
+                    <label class="ideas-check">
+                        <input asp-for="Input.GenerateNow" />
+                        <span>
+                            <strong>Gerar agora</strong>
+                            <small>Inicia o pipeline se não houver duplicidade e existir vaga no limite diário.</small>
+                        </span>
+                    </label>
+                    <button class="primary-button ideas-submit" type="submit">
+                        <span>Adicionar à fila</span>
+                        <small>Normalizar, comparar e preparar</small>
+                    </button>
+                </form>
+            </section>
+
+            <section class="ideas-card">
+                <div class="ideas-card-heading">
+                    <div>
+                        <span class="eyebrow">HISTÓRICO</span>
+                        <h2>Ideias recentes</h2>
+                    </div>
+                    <span>@Model.RecentIdeas.Count</span>
+                </div>
+                @if (Model.RecentIdeas.Count == 0)
+                {
+                    <p class="shorts-empty">A primeira ideia aparecerá aqui.</p>
+                }
+                else
+                {
+                    <div class="ideas-recent-list">
+                        @foreach (var idea in Model.RecentIdeas)
+                        {
+                            <a class="ideas-recent-row @(selected?.Id == idea.Id ? "selected" : "")"
+                               href="/app/content-ideas/@idea.Id"
+                               hx-get="?handler=Workspace&id=@idea.Id"
+                               hx-target="#content-ideas-workspace"
+                               hx-swap="outerHTML"
+                               hx-push-url="/app/content-ideas/@idea.Id">
+                                <span class="ideas-priority @idea.Priority.ToString().ToLowerInvariant()"></span>
+                                <span>
+                                    <strong>@idea.Question</strong>
+                                    <small>@(idea.Category ?? "Sem categoria") · @idea.Status</small>
+                                </span>
+                            </a>
+                        }
+                    </div>
+                }
+            </section>
+        </div>
+
+        <section class="ideas-card ideas-analysis-card">
+            @if (selected is null)
+            {
+                <div class="ideas-empty-state">
+                    <span>✦</span>
+                    <h2>Seu briefing aparecerá aqui</h2>
+                    <p>A IA transforma até um assunto vago em uma pergunta pronta para vídeo.</p>
+                </div>
+            }
+            else
+            {
+                <div class="ideas-detail-heading">
+                    <div>
+                        <span class="ideas-source">MANUAL</span>
+                        <span class="ideas-status @selected.Status.ToString().ToLowerInvariant()">@selected.Status</span>
+                        <span class="ideas-priority-label">@selected.Priority</span>
+                    </div>
+                    <small>@selected.CharacterName · @selected.CreatedAt.LocalDateTime.ToString("dd/MM HH:mm")</small>
+                </div>
+
+                <div class="ideas-question-block">
+                    <span>PERGUNTA NORMALIZADA</span>
+                    <h2>@selected.NormalizedQuestion</h2>
+                    @if (!string.IsNullOrWhiteSpace(selected.ProvisionalTitle))
+                    {
+                        <p>Título provisório: <strong>@selected.ProvisionalTitle</strong></p>
+                    }
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(selected.Error))
+                {
+                    <div class="ideas-error">@selected.Error</div>
+                }
+
+                @if (selected.Status == QuestionStatus.NeedsReview && Model.Duplicates.Count > 0)
+                {
+                    <section class="ideas-duplicates">
+                        <div class="ideas-section-title">
+                            <div><span>ATENÇÃO</span><h3>Conteúdo semelhante encontrado</h3></div>
+                            <strong>@Model.Duplicates[0].Similarity.ToString("P0")</strong>
+                        </div>
+                        @foreach (var duplicate in Model.Duplicates)
+                        {
+                            <article>
+                                <div>
+                                    <strong>@duplicate.Question</strong>
+                                    <span>@duplicate.Source · @duplicate.Status · @duplicate.Similarity.ToString("P0") similar</span>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(duplicate.PublishedVideoUrl))
+                                {
+                                    <a href="@duplicate.PublishedVideoUrl" target="_blank" rel="noreferrer">Ver vídeo</a>
+                                }
+                            </article>
+                        }
+                    </section>
+                }
+
+                <div class="ideas-brief-grid">
+                    <article>
+                        <span>ABORDAGEM</span>
+                        <p>@(selected.Approach ?? "Aguardando análise.")</p>
+                    </article>
+                    <article>
+                        <span>GANCHO</span>
+                        <p>@(selected.Hook ?? "Aguardando análise.")</p>
+                    </article>
+                </div>
+
+                @if (selected.MainPoints.Count > 0)
+                {
+                    <section class="ideas-points">
+                        <span>PONTOS PRINCIPAIS</span>
+                        <ol>
+                            @foreach (var point in selected.MainPoints)
+                            {
+                                <li>@point</li>
+                            }
+                        </ol>
+                    </section>
+                }
+
+                <div class="ideas-meta">
+                    <span>@(selected.Category ?? "Sem categoria")</span>
+                    <span>@(selected.Complexity ?? "complexidade não definida")</span>
+                    @if (selected.SuggestedDurationSeconds.HasValue)
+                    {
+                        <span>@selected.SuggestedDurationSeconds s</span>
+                    }
+                    <span>@selected.NormalizationProvider / @selected.NormalizationModel</span>
+                    <span>@(selected.InputTokens + selected.OutputTokens) tokens</span>
+                    <span>US$ @selected.EstimatedCost.ToString("0.000000")</span>
+                    @if (selected.ProcessingMilliseconds.HasValue)
+                    {
+                        <span>@selected.ProcessingMilliseconds ms</span>
+                    }
+                </div>
+
+                <div class="ideas-actions">
+                    @if (selected.Status == QuestionStatus.NeedsReview)
+                    {
+                        <form method="post" asp-page-handler="Approve"
+                              hx-post="?handler=Approve&id=@selected.Id&force=true"
+                              hx-target="#content-ideas-workspace" hx-swap="outerHTML"
+                              hx-disabled-elt="button">
+                            <button class="primary-button" type="submit">Adicionar mesmo assim</button>
+                        </form>
+                        <form method="post" asp-page-handler="Alternative"
+                              hx-post="?handler=Alternative&id=@selected.Id"
+                              hx-target="#content-ideas-workspace" hx-swap="outerHTML"
+                              hx-disabled-elt="button">
+                            <button class="secondary-button" type="submit">Gerar outra abordagem</button>
+                        </form>
+                        <form method="post" asp-page-handler="Replace"
+                              hx-post="?handler=Replace&id=@selected.Id"
+                              hx-target="#content-ideas-workspace" hx-swap="outerHTML"
+                              hx-disabled-elt="button">
+                            <button class="secondary-button" type="submit">Substituir existente</button>
+                        </form>
+                    }
+                    else if (selected.Status is QuestionStatus.Approved or QuestionStatus.Unique)
+                    {
+                        @if (selected.Status == QuestionStatus.Unique)
+                        {
+                            <form method="post" asp-page-handler="Approve"
+                                  hx-post="?handler=Approve&id=@selected.Id&force=false"
+                                  hx-target="#content-ideas-workspace" hx-swap="outerHTML"
+                                  hx-disabled-elt="button">
+                                <button class="secondary-button" type="submit">Aprovar</button>
+                            </form>
+                        }
+                        <form method="post" asp-page-handler="Generate"
+                              hx-post="?handler=Generate&id=@selected.Id"
+                              hx-target="#content-ideas-workspace" hx-swap="outerHTML"
+                              hx-disabled-elt="button">
+                            <button class="primary-button" type="submit">Gerar agora</button>
+                        </form>
+                        <form method="post" asp-page-handler="Queue"
+                              hx-post="?handler=Queue&id=@selected.Id"
+                              hx-target="#content-ideas-workspace" hx-swap="outerHTML"
+                              hx-disabled-elt="button">
+                            <button class="secondary-button" type="submit">Adicionar à fila</button>
+                        </form>
+                    }
+                    @if (selected.ProjectId.HasValue)
+                    {
+                        <a class="primary-button" href="/app/projects/@selected.ProjectId">Abrir projeto</a>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(selected.PublishedUrl))
+                    {
+                        <a class="secondary-button" href="@selected.PublishedUrl" target="_blank" rel="noreferrer">Ver publicação</a>
+                    }
+                    @if (selected.CanEdit && selected.Status != QuestionStatus.Rejected)
+                    {
+                        <form method="post" asp-page-handler="Reject"
+                              hx-post="?handler=Reject&id=@selected.Id"
+                              hx-target="#content-ideas-workspace" hx-swap="outerHTML"
+                              hx-disabled-elt="button">
+                            <button class="danger-button" type="submit">Rejeitar</button>
+                        </form>
+                    }
+                </div>
+
+                @if (selected.CanEdit)
+                {
+                    <details class="ideas-edit">
+                        <summary>Editar ideia</summary>
+                        <form method="post" asp-page-handler="Update"
+                              hx-post="?handler=Update&id=@selected.Id"
+                              hx-target="#content-ideas-workspace"
+                              hx-swap="outerHTML"
+                              hx-disabled-elt="find button, find textarea, find select">
+                            <label>
+                                <span>Entrada original</span>
+                                <textarea asp-for="Edit.Idea" rows="4" required maxlength="2000"></textarea>
+                            </label>
+                            <div class="ideas-form-row">
+                                <label>
+                                    <span>Personagem</span>
+                                    <select asp-for="Edit.CharacterId">
+                                        @foreach (var character in Model.Characters)
+                                        {
+                                            <option value="@character.Id">@character.Name</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label>
+                                    <span>Prioridade</span>
+                                    <select asp-for="Edit.Priority">
+                                        <option value="@ContentPriority.Normal">Normal</option>
+                                        <option value="@ContentPriority.High">Alta</option>
+                                        <option value="@ContentPriority.Mandatory">Obrigatória</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <button class="secondary-button" type="submit">Salvar e analisar novamente</button>
+                        </form>
+                    </details>
+                }
+            }
+        </section>
+    </div>
+</div>

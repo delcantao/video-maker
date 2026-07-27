@@ -126,6 +126,7 @@ public sealed class OpenAiTextGenerationService(
             request.ProjectId,
             request.Attempt,
             ApiOperations.GenerateScript,
+            request.Model,
             cancellationToken);
 
         return new GeneratedScript
@@ -135,7 +136,7 @@ public sealed class OpenAiTextGenerationService(
             FullNarration = output.FullNarration.Trim(),
             Conclusion = output.Conclusion.Trim(),
             Provider = "OpenAI",
-            Model = _options.Model
+            Model = ResolveModel(request.Model)
         };
     }
 
@@ -169,6 +170,7 @@ public sealed class OpenAiTextGenerationService(
             request.ProjectId,
             request.Attempt,
             ApiOperations.GenerateScenes,
+            request.Model,
             cancellationToken);
 
         if (output.Scenes.Count != request.TargetSceneCount)
@@ -209,11 +211,13 @@ public sealed class OpenAiTextGenerationService(
         Guid projectId,
         int attempt,
         string operation,
+        string? modelOverride,
         CancellationToken cancellationToken)
     {
+        var model = ResolveModel(modelOverride);
         var body = new
         {
-            model = _options.Model,
+            model,
             input = new object[]
             {
                 new { role = "system", content = systemPrompt },
@@ -236,6 +240,7 @@ public sealed class OpenAiTextGenerationService(
             projectId,
             operation,
             attempt,
+            model,
             cancellationToken);
         using var response = await SendResponseAsync(
             body,
@@ -342,6 +347,7 @@ public sealed class OpenAiTextGenerationService(
         Guid projectId,
         string operation,
         int attempt,
+        string model,
         CancellationToken cancellationToken)
     {
         if (usageTracker is null || projectId == Guid.Empty)
@@ -355,10 +361,13 @@ public sealed class OpenAiTextGenerationService(
                 null,
                 ApiProviders.OpenAi,
                 operation,
-                _options.Model,
+                model,
                 attempt),
             cancellationToken);
     }
+
+    private string ResolveModel(string? model) =>
+        string.IsNullOrWhiteSpace(model) ? _options.Model : model.Trim();
 
     private Task CompleteUsageAsync(
         Guid usageId,

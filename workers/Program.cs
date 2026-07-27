@@ -10,6 +10,7 @@ Env.Load("D:/repos/_IA/VideoMaker/.env");
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddVideoMakerInfrastructure(builder.Configuration);
 builder.Services.AddHostedService<ProjectJobWorker>();
+builder.Services.AddHostedService<ShortsAutomationWorker>();
 
 var host = builder.Build();
 await host.RunAsync();

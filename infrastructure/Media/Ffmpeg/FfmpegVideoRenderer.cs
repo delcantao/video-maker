@@ -37,6 +37,8 @@ public sealed class FfmpegVideoRenderer(
         }
 
         var orderedScenes = scenes.OrderBy(scene => scene.Order).ToArray();
+        var width = project.OutputWidth.GetValueOrDefault(_options.Width);
+        var height = project.OutputHeight.GetValueOrDefault(_options.Height);
         var transitionEnabled = _options.Transition.Enabled && orderedScenes.Length > 1;
         var transitionType = ResolveTransitionType(transitionEnabled);
         var transitionDuration = ResolveTransitionDuration(
@@ -112,7 +114,9 @@ public sealed class FfmpegVideoRenderer(
                 renderDuration,
                 clipDuration,
                 visualExtension,
-                transitionEnabled);
+                transitionEnabled,
+                width,
+                height);
 
             arguments.AddRange([
                 "-t", Format(clipDuration),
@@ -151,11 +155,13 @@ public sealed class FfmpegVideoRenderer(
         double renderDuration,
         double clipDuration,
         double visualExtension,
-        bool transitionEnabled)
+        bool transitionEnabled,
+        int width,
+        int height)
     {
         var filter =
-            $"scale={_options.Width}:{_options.Height}:force_original_aspect_ratio=decrease," +
-            $"pad={_options.Width}:{_options.Height}:(ow-iw)/2:(oh-ih)/2:color=0x0e1018," +
+            $"scale={width}:{height}:force_original_aspect_ratio=decrease," +
+            $"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x0e1018," +
             "setsar=1";
 
         if (visual.Type == AssetType.Video)
@@ -166,7 +172,11 @@ public sealed class FfmpegVideoRenderer(
         }
         else if (_options.ImageMotion.Enabled && _options.ImageMotion.ZoomPercent > 0)
         {
-            filter += "," + BuildZoomFilter(sceneIndex, clipDuration);
+            filter += "," + BuildZoomFilter(
+                sceneIndex,
+                clipDuration,
+                width,
+                height);
         }
         else
         {
@@ -199,7 +209,11 @@ public sealed class FfmpegVideoRenderer(
         return filter;
     }
 
-    private string BuildZoomFilter(int sceneIndex, double clipDuration)
+    private string BuildZoomFilter(
+        int sceneIndex,
+        double clipDuration,
+        int width,
+        int height)
     {
         var zoomPercent = Math.Clamp(_options.ImageMotion.ZoomPercent, 0, 20);
         var delta = zoomPercent / 100;
@@ -212,7 +226,7 @@ public sealed class FfmpegVideoRenderer(
         return
             $"zoompan=z='{zoomExpression}':" +
             "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':" +
-            $"d=1:s={_options.Width}x{_options.Height}:fps=25";
+            $"d=1:s={width}x{height}:fps=25";
     }
 
     private async Task ComposeFinalVideoAsync(

@@ -7,6 +7,7 @@ using VideoMaker.Infrastructure.Data;
 using VideoMaker.Infrastructure.DB;
 using VideoMaker.Infrastructure.Costs;
 using VideoMaker.Infrastructure.Providers.Images;
+using Pgvector.EntityFrameworkCore;
 
 namespace VideoMaker.Infrastructure;
 
@@ -20,7 +21,9 @@ public static class ServiceRegistration
             ?? throw new InvalidOperationException("ConnectionStrings:Default não foi configurada.");
 
         services.AddDbContext<VideoMakerDbContext>(options =>
-            options.UseNpgsql(connectionString));
+            options.UseNpgsql(
+                connectionString,
+                npgsql => npgsql.UseVector()));
         services.Configure<AssetStorageOptions>(
             configuration.GetSection(AssetStorageOptions.SectionName));
         services.Configure<FfmpegOptions>(
@@ -56,6 +59,7 @@ public static class ServiceRegistration
         services.AddThumbnails(configuration);
         services.AddStockMedia(configuration);
         services.AddYouTube(configuration);
+        services.AddShorts(configuration);
         services.AddScoped<AbandonedJobRecoveryService>();
         services.AddScoped<IVideoRenderer, FfmpegVideoRenderer>();
         services.AddScoped<IProjectPipeline, ProjectPipeline>();
@@ -78,6 +82,74 @@ public static class ServiceRegistration
         }).RemoveAllLoggers();
         services.AddScoped<IYouTubeService>(
             provider => provider.GetRequiredService<YouTubeService>());
+        services.AddScoped<IYouTubeAccessTokenProvider>(
+            provider => provider.GetRequiredService<YouTubeService>());
+        return services;
+    }
+
+    public static IServiceCollection AddShorts(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        var options = configuration
+            .GetSection(ShortsOptions.SectionName)
+            .Get<ShortsOptions>() ?? new ShortsOptions();
+        ValidateShorts(options);
+        services.Configure<ShortsOptions>(
+            configuration.GetSection(ShortsOptions.SectionName));
+        var manualOptions = configuration
+            .GetSection(ManualContentIdeasOptions.SectionName)
+            .Get<ManualContentIdeasOptions>() ??
+            new ManualContentIdeasOptions();
+        services.Configure<ManualContentIdeasOptions>(
+            configuration.GetSection(
+                ManualContentIdeasOptions.SectionName));
+        services.AddHttpClient<YouTubeCommentProvider>(client =>
+        {
+            client.Timeout = TimeSpan.FromMinutes(2);
+        }).RemoveAllLoggers();
+        services.AddScoped<ICommentProvider>(
+            provider => provider.GetRequiredService<YouTubeCommentProvider>());
+        services.AddHttpClient<OpenAiEmbeddingProvider>(client =>
+        {
+            client.BaseAddress = new Uri("https://api.openai.com/v1/");
+            client.Timeout = TimeSpan.FromMinutes(2);
+        }).RemoveAllLoggers();
+        if (Is(options.Embedding.Provider, "Fake"))
+        {
+            services.AddScoped<IEmbeddingProvider, FakeEmbeddingProvider>();
+        }
+        else
+        {
+            services.AddScoped<IEmbeddingProvider>(
+                provider =>
+                    provider.GetRequiredService<OpenAiEmbeddingProvider>());
+        }
+
+        services.AddHttpClient<OpenAiContentIdeaNormalizationProvider>(
+            client =>
+            {
+                client.BaseAddress = new Uri("https://api.openai.com/v1/");
+                client.Timeout = TimeSpan.FromMinutes(2);
+            })
+            .RemoveAllLoggers();
+        if (Is(manualOptions.Provider, "Fake"))
+        {
+            services.AddScoped<
+                IContentIdeaNormalizationProvider,
+                FakeContentIdeaNormalizationProvider>();
+        }
+        else
+        {
+            services.AddScoped<IContentIdeaNormalizationProvider>(
+                provider => provider.GetRequiredService<
+                    OpenAiContentIdeaNormalizationProvider>());
+        }
+
+        services.AddScoped<IShortsAutomationService, ShortsAutomationService>();
+        services.AddScoped<
+            IManualContentIdeaService,
+            Shorts.ManualContentIdeaService>();
         return services;
     }
 
@@ -540,6 +612,57 @@ public static class ServiceRegistration
         {
             throw new InvalidOperationException(
                 "YouTube:PrivacyStatus deve ser private, unlisted ou public.");
+        }
+    }
+
+    public static void ValidateShorts(ShortsOptions options)
+    {
+        if (options.MaxVideosPerDay <= 0)
+        {
+            throw new InvalidOperationException(
+                "Shorts:MaxVideosPerDay deve ser maior que zero.");
+        }
+
+        if (options.SimilarityThreshold is <= 0 or > 1)
+        {
+            throw new InvalidOperationException(
+                "Shorts:SimilarityThreshold deve estar entre zero e um.");
+        }
+
+        if (options.TargetSceneCount <= 0 ||
+            options.MinSceneDurationSeconds <= 0 ||
+            options.MaxSceneDurationSeconds <
+            options.MinSceneDurationSeconds)
+        {
+            throw new InvalidOperationException(
+                "A configuração de cenas dos Shorts é inválida.");
+        }
+
+        var minimumDuration =
+            options.TargetSceneCount * options.MinSceneDurationSeconds;
+        var maximumDuration =
+            options.TargetSceneCount * options.MaxSceneDurationSeconds;
+        if (options.DesiredDurationSeconds < minimumDuration ||
+            options.DesiredDurationSeconds > maximumDuration)
+        {
+            throw new InvalidOperationException(
+                "Shorts:DesiredDurationSeconds não cabe na quantidade e " +
+                "duração configuradas para as cenas.");
+        }
+
+        if (options.Width <= 0 || options.Height <= 0 ||
+            options.Embedding.Dimensions is <= 0 or > 2_000)
+        {
+            throw new InvalidOperationException(
+                "As dimensões do Short ou do embedding são inválidas.");
+        }
+
+        if (!Is(options.Embedding.Provider, "OpenAI") &&
+            !Is(options.Embedding.Provider, "Fake"))
+        {
+            throw new InvalidOperationException(
+                $"Provedor de embedding desconhecido: " +
+                $"{options.Embedding.Provider}.");
         }
     }
 

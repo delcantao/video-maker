@@ -17,6 +17,8 @@ public static class ApiOperations
     public const string TextToSpeech = "text_to_speech";
     public const string TextToVideo = "text_to_video";
     public const string ImageToVideo = "image_to_video";
+    public const string GenerateEmbedding = "generate_embedding";
+    public const string NormalizeContentIdea = "normalize_content_idea";
 }
 
 public sealed class VideoApiUsage

@@ -52,6 +52,37 @@ x-ai-environment: &ai-environment
   YouTube__RedirectUri: ${YouTube__RedirectUri:-http://localhost:8080/youtube/oauth/callback}
   YouTube__PrivacyStatus: ${YouTube__PrivacyStatus:-private}
   YouTube__CategoryId: ${YouTube__CategoryId:-27}
+  Shorts__Enabled: ${Shorts__Enabled:-false}
+  Shorts__AutoPublish: ${Shorts__AutoPublish:-true}
+  Shorts__PollIntervalMinutes: ${Shorts__PollIntervalMinutes:-15}
+  Shorts__PipelinePollIntervalSeconds: ${Shorts__PipelinePollIntervalSeconds:-5}
+  Shorts__MaxVideosPerDay: ${Shorts__MaxVideosPerDay:-6}
+  Shorts__SimilarityThreshold: ${Shorts__SimilarityThreshold:-0.90}
+  Shorts__MinimumLikes: ${Shorts__MinimumLikes:-0}
+  Shorts__MinimumCommentLength: ${Shorts__MinimumCommentLength:-12}
+  Shorts__MaxCommentPagesPerImport: ${Shorts__MaxCommentPagesPerImport:-5}
+  Shorts__DesiredDurationSeconds: ${Shorts__DesiredDurationSeconds:-45}
+  Shorts__TargetSceneCount: ${Shorts__TargetSceneCount:-6}
+  Shorts__MinSceneDurationSeconds: ${Shorts__MinSceneDurationSeconds:-5}
+  Shorts__MaxSceneDurationSeconds: ${Shorts__MaxSceneDurationSeconds:-9}
+  Shorts__Width: ${Shorts__Width:-1080}
+  Shorts__Height: ${Shorts__Height:-1920}
+  Shorts__AspectRatio: ${Shorts__AspectRatio:-9:16}
+  Shorts__Language: ${Shorts__Language:-pt-BR}
+  Shorts__TextModel: ${Shorts__TextModel:-gpt-5-nano}
+  Shorts__VoiceModel: ${Shorts__VoiceModel:-eleven_v3}
+  Shorts__VideoModel: ${Shorts__VideoModel:-stock-video}
+  Shorts__Embedding__Provider: ${Shorts__Embedding__Provider:-OpenAI}
+  Shorts__Embedding__Model: ${Shorts__Embedding__Model:-text-embedding-3-small}
+  Shorts__Embedding__ApiKey: ${Shorts__Embedding__ApiKey:-}
+  Shorts__Embedding__Dimensions: ${Shorts__Embedding__Dimensions:-512}
+  Shorts__Embedding__InputPricePerMillion: ${Shorts__Embedding__InputPricePerMillion:-0.02}
+  ManualContentIdeas__Enabled: ${ManualContentIdeas__Enabled:-true}
+  ManualContentIdeas__DefaultPriority: ${ManualContentIdeas__DefaultPriority:-Normal}
+  ManualContentIdeas__DuplicateSimilarityThreshold: ${ManualContentIdeas__DuplicateSimilarityThreshold:-0.90}
+  ManualContentIdeas__AutoApprove: ${ManualContentIdeas__AutoApprove:-true}
+  ManualContentIdeas__Provider: ${ManualContentIdeas__Provider:-OpenAI}
+  ManualContentIdeas__Model: ${ManualContentIdeas__Model:-gpt-5-nano}
   Ffmpeg__Transition__Enabled: ${Ffmpeg__Transition__Enabled:-true}
   Ffmpeg__Transition__Type: ${Ffmpeg__Transition__Type:-fade}
   Ffmpeg__Transition__DurationSeconds: ${Ffmpeg__Transition__DurationSeconds:-0.6}
@@ -84,7 +115,7 @@ x-ai-environment: &ai-environment
 
 services:
   db:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: videomaker
       POSTGRES_USER: videomaker

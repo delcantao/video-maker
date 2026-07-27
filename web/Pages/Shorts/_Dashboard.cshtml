@@ -1,0 +1,152 @@
+@model VideoMaker.Web.Pages.Shorts.IndexModel
+@{
+    var data = Model.Dashboard;
+}
+<div id="shorts-dashboard"
+     hx-get="?handler=Dashboard"
+     hx-trigger="every 20s"
+     hx-swap="outerHTML">
+    @if (!Model.CommentProviderConfigured || !Model.YouTubeConnected)
+    {
+        <div class="shorts-alert">
+            <div>
+                <strong>Conecte o canal para iniciar</strong>
+                <span>
+                    O OAuth precisa de acesso de leitura aos comentários e de publicação.
+                    Se a conta já estava conectada, reconecte-a para conceder a nova permissão.
+                </span>
+            </div>
+            <a class="secondary-button" href="/youtube/oauth/connect">Conectar YouTube</a>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Model.OperationMessage))
+    {
+        <div class="shorts-message @(Model.OperationFailed ? "error" : "success")">
+            @Model.OperationMessage
+        </div>
+    }
+
+    <div class="shorts-toolbar">
+        <form method="post" asp-page-handler="Run"
+              hx-post="?handler=Run" hx-target="#shorts-dashboard"
+              hx-swap="outerHTML" hx-disabled-elt="button">
+            <button class="primary-button" type="submit">Executar ciclo completo</button>
+        </form>
+        <form method="post" asp-page-handler="Import"
+              hx-post="?handler=Import" hx-target="#shorts-dashboard"
+              hx-swap="outerHTML" hx-disabled-elt="button">
+            <button class="secondary-button" type="submit">Importar</button>
+        </form>
+        <form method="post" asp-page-handler="Process"
+              hx-post="?handler=Process" hx-target="#shorts-dashboard"
+              hx-swap="outerHTML" hx-disabled-elt="button">
+            <button class="secondary-button" type="submit">Analisar perguntas</button>
+        </form>
+        <form method="post" asp-page-handler="Queue"
+              hx-post="?handler=Queue" hx-target="#shorts-dashboard"
+              hx-swap="outerHTML" hx-disabled-elt="button">
+            <button class="secondary-button" type="submit">Enfileirar melhores</button>
+        </form>
+        <form method="post" asp-page-handler="Advance"
+              hx-post="?handler=Advance" hx-target="#shorts-dashboard"
+              hx-swap="outerHTML" hx-disabled-elt="button">
+            <button class="secondary-button" type="submit">Avançar pipeline</button>
+        </form>
+    </div>
+
+    <div class="shorts-metrics">
+        <article><span>Comentários</span><strong>@data.Comments</strong><small>@data.PendingComments pendentes · @data.RejectedComments descartados</small></article>
+        <article><span>Perguntas</span><strong>@data.Questions</strong><small>@data.Clusters agrupamentos semânticos</small></article>
+        <article><span>Vídeos</span><strong>@data.GeneratedVideos</strong><small>@data.PublishedVideos publicados · @data.Errors erros</small></article>
+        <article><span>Custo total</span><strong>US$ @data.TotalCost.ToString("0.0000")</strong><small>US$ @data.AverageCost.ToString("0.0000") por vídeo publicado</small></article>
+        <article><span>Tempo médio</span><strong>@TimeSpan.FromSeconds(data.AverageProcessingSeconds).ToString(@"hh\:mm\:ss")</strong><small>Da fila até a publicação</small></article>
+        <article><span>Limite diário</span><strong>@Model.Options.MaxVideosPerDay</strong><small>@Model.Options.DesiredDurationSeconds s · @Model.Options.TargetSceneCount cenas · @Model.Options.SimilarityThreshold.ToString("P0") similaridade</small></article>
+    </div>
+
+    <div class="shorts-columns">
+        <section class="shorts-panel">
+            <div class="shorts-panel-heading">
+                <div><span class="eyebrow">RANKING</span><h2>Melhores perguntas</h2></div>
+            </div>
+            @if (data.TopClusters.Count == 0)
+            {
+                <p class="shorts-empty">Ainda não há perguntas agrupadas.</p>
+            }
+            else
+            {
+                <div class="shorts-list">
+                    @foreach (var cluster in data.TopClusters)
+                    {
+                        <article class="shorts-row">
+                            <div>
+                                <strong>@cluster.Question</strong>
+                                <span>@cluster.PeopleCount pessoa(s) · @cluster.Likes likes · @cluster.Status</span>
+                            </div>
+                            <b>@cluster.Score.ToString("0.0")</b>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="shorts-panel">
+            <div class="shorts-panel-heading">
+                <div><span class="eyebrow">PIPELINE</span><h2>Vídeos recentes</h2></div>
+            </div>
+            @if (data.LatestVideos.Count == 0)
+            {
+                <p class="shorts-empty">Nenhum Short foi gerado ainda.</p>
+            }
+            else
+            {
+                <div class="shorts-list">
+                    @foreach (var video in data.LatestVideos)
+                    {
+                        <article class="shorts-row shorts-video-row">
+                            <div>
+                                <strong>@video.Question</strong>
+                                <span>@video.Status · US$ @video.Cost.ToString("0.0000")</span>
+                                @if (!string.IsNullOrWhiteSpace(video.Error))
+                                {
+                                    <em>@video.Error</em>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(video.YouTubeUrl))
+                            {
+                                <a href="@video.YouTubeUrl" target="_blank" rel="noreferrer">YouTube</a>
+                            }
+                            else if (video.ProjectId.HasValue)
+                            {
+                                <a href="/app/projects/@video.ProjectId">Abrir</a>
+                            }
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    </div>
+
+    <section class="shorts-panel shorts-comments-panel">
+        <div class="shorts-panel-heading">
+            <div><span class="eyebrow">ENTRADA</span><h2>Comentários recentes</h2></div>
+        </div>
+        @if (data.LatestComments.Count == 0)
+        {
+            <p class="shorts-empty">Importe os comentários do canal para começar.</p>
+        }
+        else
+        {
+            <div class="shorts-comments">
+                @foreach (var comment in data.LatestComments)
+                {
+                    <a class="shorts-comment" href="@comment.Url" target="_blank" rel="noreferrer">
+                        <strong>@comment.Author</strong>
+                        <span>@comment.Text</span>
+                        <small>@comment.Likes likes · @comment.Status@if (!string.IsNullOrWhiteSpace(comment.RejectionReason)){<text> · @comment.RejectionReason</text>}</small>
+                    </a>
+                }
+            </div>
+        }
+    </section>
+</div>

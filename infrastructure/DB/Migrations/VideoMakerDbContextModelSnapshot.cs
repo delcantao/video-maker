@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
+using Pgvector;
 using VideoMaker.Infrastructure.DB;
 
 #nullable disable
@@ -20,6 +21,7 @@ namespace VideoMaker.Infrastructure.Migrations
                 .HasAnnotation("ProductVersion", "9.0.4")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
+            NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
             modelBuilder.Entity("VideoMaker.Domain.ApiPrice", b =>
@@ -253,6 +255,215 @@ namespace VideoMaker.Infrastructure.Migrations
                     b.ToTable("Characters", (string)null);
                 });
 
+            modelBuilder.Entity("VideoMaker.Domain.Comment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AuthorName")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ExternalCommentId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("LikeCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("QuestionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("ReplyCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("VideoExternalId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuestionId");
+
+                    b.HasIndex("Provider", "ExternalCommentId")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.ToTable("Comments", (string)null);
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.Embedding", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Dimensions")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("EstimatedCost")
+                        .HasPrecision(20, 8)
+                        .HasColumnType("numeric(20,8)");
+
+                    b.Property<long>("InputTokens")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<Guid>("QuestionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Vector>("Values")
+                        .IsRequired()
+                        .HasColumnType("vector");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuestionId")
+                        .IsUnique();
+
+                    b.ToTable("Embeddings", (string)null);
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.GeneratedVideo", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<string>("EmbeddingModel")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<decimal>("EstimatedCost")
+                        .HasPrecision(20, 8)
+                        .HasColumnType("numeric(20,8)");
+
+                    b.Property<int?>("ProcessingSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("QuestionClusterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("TextModel")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("VideoModel")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("VoiceModel")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("YouTubeUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("YouTubeVideoId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId")
+                        .IsUnique();
+
+                    b.HasIndex("QuestionClusterId");
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.ToTable("GeneratedVideos", (string)null);
+                });
+
             modelBuilder.Entity("VideoMaker.Domain.ProjectJob", b =>
                 {
                     b.Property<Guid>("Id")
@@ -301,6 +512,253 @@ namespace VideoMaker.Infrastructure.Migrations
                     b.HasIndex("Status", "AvailableAt", "CreatedAt");
 
                     b.ToTable("ProjectJobs", (string)null);
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.Publication", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<string>("ExternalVideoId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("GeneratedVideoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GeneratedVideoId");
+
+                    b.HasIndex("Provider", "ExternalVideoId")
+                        .IsUnique();
+
+                    b.ToTable("Publications", (string)null);
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.Question", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Approach")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Category")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<Guid?>("CharacterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ClusterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Complexity")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<Guid?>("DuplicateOfQuestionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<double?>("DuplicateSimilarity")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("GeneralInterestScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("GenerateImmediately")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("HasDifferentApproach")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Hook")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("IdempotencyKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("KeywordsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("MainPointsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<decimal>("NormalizationEstimatedCost")
+                        .HasPrecision(20, 8)
+                        .HasColumnType("numeric(20,8)");
+
+                    b.Property<long?>("NormalizationInputTokens")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("NormalizationModel")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<long?>("NormalizationOutputTokens")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("NormalizationProcessingMilliseconds")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("NormalizationProvider")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("NormalizedText")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("ProcessingError")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("ProvisionalTitle")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("RawInput")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<double>("RelevanceScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("SearchTermsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<int?>("SuggestedDurationSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CharacterId");
+
+                    b.HasIndex("ClusterId");
+
+                    b.HasIndex("DuplicateOfQuestionId");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("\"IdempotencyKey\" IS NOT NULL");
+
+                    b.HasIndex("Source", "CreatedAt");
+
+                    b.ToTable("Questions", (string)null);
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.QuestionCluster", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConsolidatedQuestion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("GeneralInterestScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("NoveltyScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("PeopleCount")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("RelevanceScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("Score")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("TotalLikes")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TotalReplies")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status", "Score");
+
+                    b.ToTable("QuestionClusters", (string)null);
                 });
 
             modelBuilder.Entity("VideoMaker.Domain.Scene", b =>
@@ -594,11 +1052,65 @@ namespace VideoMaker.Infrastructure.Migrations
                     b.ToTable("VideoApiUsages", (string)null);
                 });
 
+            modelBuilder.Entity("VideoMaker.Domain.VideoGenerationJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("AvailableAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<Guid>("GeneratedVideoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("Step")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GeneratedVideoId");
+
+                    b.HasIndex("Status", "AvailableAt", "CreatedAt");
+
+                    b.ToTable("VideoGenerationJobs", (string)null);
+                });
+
             modelBuilder.Entity("VideoMaker.Domain.VideoProject", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("AspectRatio")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<Guid?>("CharacterId")
                         .HasColumnType("uuid");
@@ -613,7 +1125,13 @@ namespace VideoMaker.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("DesiredDurationSeconds")
+                        .HasColumnType("integer");
+
                     b.Property<string>("FinalVideoPath")
+                        .HasColumnType("text");
+
+                    b.Property<string>("GenerationNotes")
                         .HasColumnType("text");
 
                     b.Property<string>("InstagramThumbnailBackgroundPath")
@@ -636,21 +1154,49 @@ namespace VideoMaker.Infrastructure.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<string>("LastError")
                         .HasColumnType("text");
+
+                    b.Property<int?>("MaxSceneDurationSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MinSceneDurationSeconds")
+                        .HasColumnType("integer");
 
                     b.Property<string>("OriginalQuestion")
                         .IsRequired()
                         .HasMaxLength(8000)
                         .HasColumnType("character varying(8000)");
 
+                    b.Property<int?>("OutputHeight")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("OutputWidth")
+                        .HasColumnType("integer");
+
                     b.Property<int>("ProgressPercent")
                         .HasColumnType("integer");
+
+                    b.Property<string>("SpeechModel")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
 
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<int?>("TargetSceneCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TextModel")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
 
                     b.Property<string>("ThumbnailBackgroundPath")
                         .HasMaxLength(500)
@@ -679,6 +1225,10 @@ namespace VideoMaker.Infrastructure.Migrations
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("VideoModel")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
 
                     b.Property<string>("VoiceId")
                         .HasMaxLength(200)
@@ -764,6 +1314,45 @@ namespace VideoMaker.Infrastructure.Migrations
                     b.Navigation("Scene");
                 });
 
+            modelBuilder.Entity("VideoMaker.Domain.Comment", b =>
+                {
+                    b.HasOne("VideoMaker.Domain.Question", "Question")
+                        .WithMany("Comments")
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Question");
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.Embedding", b =>
+                {
+                    b.HasOne("VideoMaker.Domain.Question", "Question")
+                        .WithOne("Embedding")
+                        .HasForeignKey("VideoMaker.Domain.Embedding", "QuestionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Question");
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.GeneratedVideo", b =>
+                {
+                    b.HasOne("VideoMaker.Domain.VideoProject", "Project")
+                        .WithOne("GeneratedShort")
+                        .HasForeignKey("VideoMaker.Domain.GeneratedVideo", "ProjectId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("VideoMaker.Domain.QuestionCluster", "QuestionCluster")
+                        .WithMany("GeneratedVideos")
+                        .HasForeignKey("QuestionClusterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+
+                    b.Navigation("QuestionCluster");
+                });
+
             modelBuilder.Entity("VideoMaker.Domain.ProjectJob", b =>
                 {
                     b.HasOne("VideoMaker.Domain.VideoProject", "Project")
@@ -773,6 +1362,41 @@ namespace VideoMaker.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.Publication", b =>
+                {
+                    b.HasOne("VideoMaker.Domain.GeneratedVideo", "GeneratedVideo")
+                        .WithMany("Publications")
+                        .HasForeignKey("GeneratedVideoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GeneratedVideo");
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.Question", b =>
+                {
+                    b.HasOne("VideoMaker.Domain.Character", "Character")
+                        .WithMany()
+                        .HasForeignKey("CharacterId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("VideoMaker.Domain.QuestionCluster", "Cluster")
+                        .WithMany("Questions")
+                        .HasForeignKey("ClusterId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("VideoMaker.Domain.Question", "DuplicateOfQuestion")
+                        .WithMany("Duplicates")
+                        .HasForeignKey("DuplicateOfQuestionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Character");
+
+                    b.Navigation("Cluster");
+
+                    b.Navigation("DuplicateOfQuestion");
                 });
 
             modelBuilder.Entity("VideoMaker.Domain.Scene", b =>
@@ -822,6 +1446,17 @@ namespace VideoMaker.Infrastructure.Migrations
                     b.Navigation("Video");
                 });
 
+            modelBuilder.Entity("VideoMaker.Domain.VideoGenerationJob", b =>
+                {
+                    b.HasOne("VideoMaker.Domain.GeneratedVideo", "GeneratedVideo")
+                        .WithMany("Jobs")
+                        .HasForeignKey("GeneratedVideoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GeneratedVideo");
+                });
+
             modelBuilder.Entity("VideoMaker.Domain.VideoProject", b =>
                 {
                     b.HasOne("VideoMaker.Domain.Character", "Character")
@@ -842,6 +1477,29 @@ namespace VideoMaker.Infrastructure.Migrations
                     b.Navigation("Projects");
                 });
 
+            modelBuilder.Entity("VideoMaker.Domain.GeneratedVideo", b =>
+                {
+                    b.Navigation("Jobs");
+
+                    b.Navigation("Publications");
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.Question", b =>
+                {
+                    b.Navigation("Comments");
+
+                    b.Navigation("Duplicates");
+
+                    b.Navigation("Embedding");
+                });
+
+            modelBuilder.Entity("VideoMaker.Domain.QuestionCluster", b =>
+                {
+                    b.Navigation("GeneratedVideos");
+
+                    b.Navigation("Questions");
+                });
+
             modelBuilder.Entity("VideoMaker.Domain.Scene", b =>
                 {
                     b.Navigation("ApiUsages");
@@ -852,6 +1510,8 @@ namespace VideoMaker.Infrastructure.Migrations
             modelBuilder.Entity("VideoMaker.Domain.VideoProject", b =>
                 {
                     b.Navigation("ApiUsages");
+
+                    b.Navigation("GeneratedShort");
 
                     b.Navigation("Jobs");
 

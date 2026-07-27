@@ -268,13 +268,77 @@ YouTube__CategoryId=27
 ```
 
 Para produção, use HTTPS e troque o Redirect URI tanto no Google Cloud quanto
-na configuração da aplicação. O escopo solicitado é somente
-`https://www.googleapis.com/auth/youtube.upload`. A visibilidade padrão é
-`private`; altere conscientemente para `unlisted` ou `public` se desejar.
+na configuração da aplicação. São solicitados os escopos `youtube.upload` e
+`youtube.readonly`. A visibilidade padrão é `private`; altere conscientemente
+para `unlisted` ou `public` se desejar.
 
 Os tokens OAuth nunca são gravados em texto puro. Eles ficam protegidos no
 PostgreSQL, e as chaves de proteção ficam no volume compartilhado em
 `data/keys` (no Docker, `/app/data/keys`), fora da rota pública de mídia.
+
+## Shorts automáticos a partir dos comentários
+
+O painel `/app/shorts` importa comentários apenas do canal conectado, descarta
+spam e textos sem pergunta, gera embeddings, agrupa perguntas semanticamente e
+enfileira as melhores respeitando o limite diário. Cada Short usa o personagem
+padrão Inaê, formato 9:16, roteiro curto com CTA, o pipeline existente de
+narração/mídia/thumbnail e, quando habilitado, publicação automática.
+
+O PostgreSQL usa `pgvector`; por isso o Compose utiliza a imagem
+`pgvector/pgvector:pg16`. A troca de imagem preserva o volume atual. Depois de
+atualizar esta versão, conecte novamente o YouTube uma vez para conceder também
+o escopo de leitura `youtube.readonly`.
+
+Configuração mínima:
+
+```dotenv
+Shorts__Enabled=false
+Shorts__AutoPublish=true
+Shorts__PollIntervalMinutes=15
+Shorts__PipelinePollIntervalSeconds=5
+Shorts__MaxVideosPerDay=6
+Shorts__SimilarityThreshold=0.90
+Shorts__MinimumLikes=0
+Shorts__DesiredDurationSeconds=45
+Shorts__TargetSceneCount=6
+Shorts__MinSceneDurationSeconds=5
+Shorts__MaxSceneDurationSeconds=9
+Shorts__TextModel=gpt-5-nano
+Shorts__VoiceModel=eleven_v3
+Shorts__VideoModel=stock-video
+Shorts__Embedding__Provider=OpenAI
+Shorts__Embedding__Model=text-embedding-3-small
+Shorts__Embedding__ApiKey=
+Shorts__Embedding__Dimensions=512
+```
+
+### Entrada manual de ideias
+
+O painel `/app/content-ideas` aceita uma pergunta, assunto ou frase curta,
+normaliza a entrada com resposta estruturada da IA e a compara semanticamente
+com comentários, itens em fila, vídeos em geração e publicações. A origem,
+personagem, prioridade, briefing, tokens, custo, tempo e usuário criador ficam
+registrados em `Questions`.
+
+Conteúdo semelhante entra em revisão e oferece as ações de adicionar mesmo
+assim, substituir um item ainda não iniciado ou gerar outra abordagem. Sem
+duplicidade, a ideia é aprovada para o scheduler; `Gerar agora` tenta ocupar uma
+vaga imediatamente sem ultrapassar `Shorts__MaxVideosPerDay`. O pipeline de
+roteiro, áudio, cenas, thumbnail, render e publicação continua sendo o mesmo
+usado pelos comentários.
+
+```text
+ManualContentIdeas__Enabled=true
+ManualContentIdeas__DefaultPriority=Normal
+ManualContentIdeas__DuplicateSimilarityThreshold=0.90
+ManualContentIdeas__AutoApprove=true
+ManualContentIdeas__Provider=OpenAI
+ManualContentIdeas__Model=gpt-5-nano
+```
+
+A automação inicia desativada para não consumir quota nem publicar sem revisão
+da configuração. Mesmo desativada, as ações manuais do painel permitem testar
+importação, análise, fila e avanço do pipeline separadamente.
 
 ## Configurar provedores reais
 

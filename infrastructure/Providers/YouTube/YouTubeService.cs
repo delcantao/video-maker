@@ -22,10 +22,13 @@ public sealed class YouTubeService(
     LocalFileStorage storage,
     IDataProtectionProvider dataProtectionProvider,
     IOptions<YouTubeOptions> options,
-    ILogger<YouTubeService> logger) : IYouTubeService
+    ILogger<YouTubeService> logger) : IYouTubeService, IYouTubeAccessTokenProvider
 {
     public const string UploadScope =
         "https://www.googleapis.com/auth/youtube.upload";
+    public const string ReadScope =
+        "https://www.googleapis.com/auth/youtube.readonly";
+    public static string RequiredScopes => $"{UploadScope} {ReadScope}";
     private const int MaximumThumbnailBytes = 2 * 1024 * 1024;
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
@@ -49,7 +52,7 @@ public sealed class YouTubeService(
             new("client_id", _options.ClientId),
             new("redirect_uri", _options.RedirectUri),
             new("response_type", "code"),
-            new("scope", UploadScope),
+            new("scope", RequiredScopes),
             new("access_type", "offline"),
             new("include_granted_scopes", "true"),
             new("prompt", "consent"),
@@ -105,7 +108,7 @@ public sealed class YouTubeService(
 
         credential.AccessTokenExpiresAt =
             DateTimeOffset.UtcNow.AddSeconds(Math.Max(60, token.ExpiresIn));
-        credential.Scope = token.Scope ?? UploadScope;
+        credential.Scope = token.Scope ?? RequiredScopes;
         credential.TokenType = token.TokenType ?? "Bearer";
         credential.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
@@ -213,7 +216,7 @@ public sealed class YouTubeService(
         };
     }
 
-    private async Task<string> GetAccessTokenAsync(
+    public async Task<string> GetAccessTokenAsync(
         CancellationToken cancellationToken)
     {
         var credential = await db.YouTubeCredentials
@@ -264,6 +267,23 @@ public sealed class YouTubeService(
         credential.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         return token.AccessToken;
+    }
+
+    public async Task<bool> HasScopeAsync(
+        string scope,
+        CancellationToken cancellationToken)
+    {
+        var grantedScopes = await db.YouTubeCredentials
+            .AsNoTracking()
+            .OrderByDescending(item => item.UpdatedAt)
+            .Select(item => item.Scope)
+            .FirstOrDefaultAsync(cancellationToken);
+        return !string.IsNullOrWhiteSpace(grantedScopes) &&
+               grantedScopes.Split(
+                       ' ',
+                       StringSplitOptions.RemoveEmptyEntries |
+                       StringSplitOptions.TrimEntries)
+                   .Contains(scope, StringComparer.Ordinal);
     }
 
     private async Task<string> UploadVideoAsync(

@@ -8,6 +8,18 @@ public sealed class VideoProject
     public string? CharacterSystemPrompt { get; set; }
     public string? VoiceProvider { get; set; }
     public string? VoiceId { get; set; }
+    public ProjectKind Kind { get; set; } = ProjectKind.Standard;
+    public string? GenerationNotes { get; set; }
+    public string? AspectRatio { get; set; }
+    public int? OutputWidth { get; set; }
+    public int? OutputHeight { get; set; }
+    public int? DesiredDurationSeconds { get; set; }
+    public int? TargetSceneCount { get; set; }
+    public int? MinSceneDurationSeconds { get; set; }
+    public int? MaxSceneDurationSeconds { get; set; }
+    public string? TextModel { get; set; }
+    public string? SpeechModel { get; set; }
+    public string? VideoModel { get; set; }
     public string Title { get; set; } = "";
     public string OriginalQuestion { get; set; } = "";
     public ProjectStatus Status { get; set; } = ProjectStatus.Draft;
@@ -36,6 +48,7 @@ public sealed class VideoProject
     public List<Scene> Scenes { get; set; } = [];
     public List<ProjectJob> Jobs { get; set; } = [];
     public List<VideoApiUsage> ApiUsages { get; set; } = [];
+    public GeneratedVideo? GeneratedShort { get; set; }
 }
 
 public sealed class Script
@@ -126,6 +139,12 @@ public enum ProjectStatus
     Publishing,
     Completed,
     Error
+}
+
+public enum ProjectKind
+{
+    Standard,
+    YouTubeShort
 }
 
 public enum SceneStatus

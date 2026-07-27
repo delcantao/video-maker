@@ -1,0 +1,18 @@
+@page "/app/content-ideas/{id:guid?}"
+@model VideoMaker.Web.Pages.ContentIdeas.IndexModel
+@{
+    ViewData["Title"] = "Nova ideia";
+}
+
+<section class="page-shell ideas-page">
+    <div class="page-heading">
+        <div>
+            <span class="eyebrow">ENTRADA MANUAL</span>
+            <h1>Nova ideia</h1>
+            <p>Escreva uma pergunta, um assunto ou só o começo de uma ideia. A IA organiza o briefing antes de colocá-lo no pipeline.</p>
+        </div>
+        <a class="secondary-button" href="/app/shorts">Ver automação de Shorts</a>
+    </div>
+
+    <partial name="_Workspace" model="Model" />
+</section>

@@ -250,7 +250,8 @@ public sealed class ProjectPipeline(
         var sections = new[]
         {
             $"Pergunta: {project.OriginalQuestion}",
-            project.Script?.FullText
+            project.Script?.FullText,
+            project.Kind == ProjectKind.YouTubeShort ? "#Shorts" : null
         };
         return string.Join(
             "\n\n",
@@ -270,10 +271,15 @@ public sealed class ProjectPipeline(
                 OriginalQuestion = project.OriginalQuestion,
                 Language = "pt-BR",
                 DesiredDurationSeconds =
+                    project.DesiredDurationSeconds ??
                     _sceneGenerationOptions.DesiredProjectDurationSeconds,
                 TargetAudience = "público geral",
-                Style = "educativo, claro e direto",
-                CharacterSystemPrompt = project.CharacterSystemPrompt
+                Style = project.Kind == ProjectKind.YouTubeShort
+                    ? "educativo, enérgico, conciso e direto"
+                    : "educativo, claro e direto",
+                Notes = project.GenerationNotes,
+                CharacterSystemPrompt = project.CharacterSystemPrompt,
+                Model = project.TextModel
             },
             cancellationToken);
 
@@ -318,13 +324,18 @@ public sealed class ProjectPipeline(
                 OriginalQuestion = project.OriginalQuestion,
                 Script = project.Script.FullText,
                 DesiredDurationSeconds =
+                    project.DesiredDurationSeconds ??
                     _sceneGenerationOptions.DesiredProjectDurationSeconds,
-                TargetSceneCount = _sceneGenerationOptions.TargetSceneCount,
+                TargetSceneCount = project.TargetSceneCount ??
+                    _sceneGenerationOptions.TargetSceneCount,
                 MinSceneDurationSeconds =
+                    project.MinSceneDurationSeconds ??
                     _sceneGenerationOptions.MinSceneDurationSeconds,
                 MaxSceneDurationSeconds =
+                    project.MaxSceneDurationSeconds ??
                     _sceneGenerationOptions.MaxSceneDurationSeconds,
-                VideoFormat = _videoOptions.AspectRatio
+                VideoFormat = ProjectAspectRatio(project),
+                Model = project.TextModel
             },
             cancellationToken);
 
@@ -350,7 +361,9 @@ public sealed class ProjectPipeline(
                 Narration = draft.Narration,
                 DurationSeconds = Math.Clamp(
                     draft.SuggestedVideoDurationSeconds,
+                    project.MinSceneDurationSeconds ??
                     _sceneGenerationOptions.MinSceneDurationSeconds,
+                    project.MaxSceneDurationSeconds ??
                     _sceneGenerationOptions.MaxSceneDurationSeconds),
                 VisualType = ParseVisualType(draft.VisualType),
                 Prompt = draft.VisualPrompt,
@@ -428,7 +441,8 @@ public sealed class ProjectPipeline(
                     NextText = nextText,
                     TargetDurationSeconds = scene.DurationSeconds,
                     VoiceProvider = project.VoiceProvider,
-                    VoiceId = project.VoiceId
+                    VoiceId = project.VoiceId,
+                    Model = project.SpeechModel
                 },
                 cancellationToken);
             var subtitlePath = storage.GetSceneFile(
@@ -536,8 +550,9 @@ public sealed class ProjectPipeline(
                         Attempt = scene.AttemptCount,
                         Prompt = scene.Prompt,
                         DurationSeconds = (int)Math.Ceiling(scene.DurationSeconds),
-                        AspectRatio = _videoOptions.AspectRatio,
-                        Resolution = _videoOptions.Resolution
+                        AspectRatio = ProjectAspectRatio(project),
+                        Resolution = _videoOptions.Resolution,
+                        Model = project.VideoModel
                     },
                     cancellationToken);
                 asset = new Asset
@@ -563,7 +578,7 @@ public sealed class ProjectPipeline(
                         PreferredType = StockMediaType.Video,
                         AllowVideos = true,
                         AllowImages = true,
-                        Orientation = _videoOptions.AspectRatio,
+                        Orientation = ProjectAspectRatio(project),
                         MaxResults = 10,
                         ProjectId = project.Id,
                         SceneId = scene.Id,
@@ -656,7 +671,7 @@ public sealed class ProjectPipeline(
                 ProjectId = project.Id,
                 SceneId = scene.Id,
                 Prompt = scene.Prompt,
-                AspectRatio = _videoOptions.AspectRatio
+                AspectRatio = ProjectAspectRatio(project)
             },
             cancellationToken);
         scene.VideoDurationSeconds = null;
@@ -677,6 +692,11 @@ public sealed class ProjectPipeline(
         source is null
             ? null
             : JsonSerializer.Serialize(source, SourceMetadataJsonOptions);
+
+    private string ProjectAspectRatio(VideoProject project) =>
+        string.IsNullOrWhiteSpace(project.AspectRatio)
+            ? _videoOptions.AspectRatio
+            : project.AspectRatio;
 
     private async Task RegenerateSceneAudioAsync(
         VideoProject project,

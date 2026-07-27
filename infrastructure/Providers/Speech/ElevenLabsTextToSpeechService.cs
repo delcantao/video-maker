@@ -24,6 +24,9 @@ public sealed class ElevenLabsTextToSpeechService(
         SpeechGenerationRequest request,
         CancellationToken cancellationToken)
     {
+        var model = string.IsNullOrWhiteSpace(request.Model)
+            ? _options.Model
+            : request.Model.Trim();
         var usage = await ApiUsageSession.StartAsync(
             usageTracker,
             new ApiUsageStart(
@@ -31,12 +34,16 @@ public sealed class ElevenLabsTextToSpeechService(
                 request.SceneId,
                 ApiProviders.ElevenLabs,
                 ApiOperations.TextToSpeech,
-                _options.Model,
+                model,
                 request.Attempt),
             cancellationToken);
         try
         {
-            return await GenerateCoreAsync(request, usage, cancellationToken);
+            return await GenerateCoreAsync(
+                request,
+                model,
+                usage,
+                cancellationToken);
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
@@ -53,17 +60,16 @@ public sealed class ElevenLabsTextToSpeechService(
 
     private async Task<SpeechGenerationResult> GenerateCoreAsync(
         SpeechGenerationRequest request,
+        string model,
         ApiUsageSession usage,
         CancellationToken cancellationToken)
     {
-        var body = new
+        var body = new Dictionary<string, object?>
         {
-            text = request.Text,
-            model_id = _options.Model,
-            language_code = _options.LanguageCode,
-            previous_text = NullIfBlank(request.PreviousText),
-            next_text = NullIfBlank(request.NextText),
-            voice_settings = new
+            ["text"] = request.Text,
+            ["model_id"] = model,
+            ["language_code"] = _options.LanguageCode,
+            ["voice_settings"] = new
             {
                 stability = _options.Stability,
                 similarity_boost = _options.SimilarityBoost,
@@ -71,6 +77,18 @@ public sealed class ElevenLabsTextToSpeechService(
                 use_speaker_boost = _options.SpeakerBoost
             }
         };
+        if (!model.Equals("eleven_v3", StringComparison.OrdinalIgnoreCase))
+        {
+            if (NullIfBlank(request.PreviousText) is { } previousText)
+            {
+                body["previous_text"] = previousText;
+            }
+
+            if (NullIfBlank(request.NextText) is { } nextText)
+            {
+                body["next_text"] = nextText;
+            }
+        }
         var voiceId =
             request.VoiceProvider?.Equals(
                 _options.Provider,
@@ -97,10 +115,12 @@ public sealed class ElevenLabsTextToSpeechService(
         if (!response.IsSuccessStatusCode)
         {
             var exception = CreateError(response.StatusCode);
-            await usage.FailAsync(exception, CaptureUsage(response, null));
+            await usage.FailAsync(
+                exception,
+                CaptureUsage(response, null, model));
             throw exception;
         }
-        usage.Capture(CaptureUsage(response, null));
+        usage.Capture(CaptureUsage(response, null, model));
 
         await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(
@@ -154,7 +174,7 @@ public sealed class ElevenLabsTextToSpeechService(
             cancellationToken);
         var duration = alignment.Max(x => x.EndSeconds);
         await usage.CompleteAsync(
-            CaptureUsage(response, duration),
+            CaptureUsage(response, duration, model),
             cancellationToken);
 
         return new SpeechGenerationResult
@@ -164,7 +184,7 @@ public sealed class ElevenLabsTextToSpeechService(
             DurationSeconds = duration,
             Alignment = alignment,
             Provider = "ElevenLabs",
-            Model = _options.Model
+            Model = model
         };
     }
 
@@ -267,7 +287,8 @@ public sealed class ElevenLabsTextToSpeechService(
 
     private ApiUsageCompletion CaptureUsage(
         HttpResponseMessage response,
-        double? durationSeconds)
+        double? durationSeconds,
+        string model)
     {
         var characterCost = ProviderUsageCapture.Header(
             response.Headers,
@@ -288,7 +309,7 @@ public sealed class ElevenLabsTextToSpeechService(
         return new ApiUsageCompletion
         {
             ProviderRequestId = requestId,
-            Model = _options.Model,
+            Model = model,
             CreditsUsed = credits,
             GeneratedSeconds = durationSeconds.HasValue
                 ? (decimal)durationSeconds.Value
