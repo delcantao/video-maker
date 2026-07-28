@@ -1,11 +1,10 @@
 @model ProjectWorkspaceViewModel
-@{
-    var trigger = Model.IsBusy ? "every 120s, refresh" : "refresh";
-}
 <div id="workspace"
      class="workspace"
+     data-events-url="/api/projects/@Model.Id/events"
      hx-get="/app/projects/@Model.Id?handler=Workspace"
-     hx-trigger="@trigger"
+     hx-trigger="refresh"
+     hx-sync="this:replace"
      hx-swap="outerHTML">
     <header class="workspace-header">
         <div class="workspace-title">
@@ -18,6 +17,14 @@
             <span class="narrator-chip">Narradora: @Model.CharacterName</span>
         </div>
         <div class="workspace-actions">
+            @if (Model.YouTubeAccount is not null)
+            {
+                <partial name="_YouTubeAccountBadge"
+                         model="@(new YouTubeAccountBadgeViewModel(
+                             Model.YouTubeAccount,
+                             $"/youtube/oauth/connect?projectId={Model.Id}",
+                             "Publicar em"))" />
+            }
             <button class="secondary-button"
                     type="button"
                     onclick="htmx.trigger('#workspace', 'refresh')">
@@ -30,6 +37,30 @@
                     hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
                 Gerar tudo novamente
             </button>
+            <form class="subtitle-option"
+                  aria-label="Opção de legendas">
+                <input type="hidden"
+                       name="burnSubtitles"
+                       value="false" />
+                <label for="burn-subtitles-@Model.Id"
+                       title="A alteração será aplicada na próxima renderização.">
+                    <input id="burn-subtitles-@Model.Id"
+                           type="checkbox"
+                           name="burnSubtitles"
+                           value="true"
+                           checked="@Model.BurnSubtitles"
+                           hx-post="/projects/@Model.Id/render-options"
+                           hx-trigger="change"
+                           hx-include="closest form"
+                           hx-swap="none"
+                           hx-disabled-elt="this"
+                           hx-on::after-request="htmx.trigger('#workspace', 'refresh')" />
+                    <span>
+                        <strong>Legendas</strong>
+                        <small>@(Model.BurnSubtitles ? "ativadas" : "desativadas")</small>
+                    </span>
+                </label>
+            </form>
             <button class="primary-button"
                     hx-post="/projects/@Model.Id/render"
                     hx-swap="none"
@@ -72,10 +103,16 @@
                         hx-swap="none"
                         hx-disabled-elt="this"
                         hx-on::after-request="htmx.trigger('#workspace', 'refresh')"
-                        title="@(Model.FinalVideoPath is null ? "Renderize o vídeo primeiro." : "O envio usa a visibilidade privada configurada.")"
+                        title="@(Model.FinalVideoPath is null
+                            ? "Renderize o vídeo primeiro."
+                            : Model.YouTubeUploadFailed
+                                ? "Reutiliza o vídeo já renderizado; nenhuma nova renderização será feita."
+                                : "O envio usa a visibilidade privada configurada.")"
                         disabled="@(!Model.CanUploadToYouTube)">
                     @(Model.Status == ProjectStatus.Publishing
                         ? "Enviando ao YouTube…"
+                        : Model.YouTubeUploadFailed
+                            ? "Tentar enviar novamente"
                         : string.IsNullOrWhiteSpace(Model.YouTubeUrl)
                             ? "Subir para o YouTube"
                             : "Reenviar thumbnail")
@@ -173,7 +210,8 @@
         }
     </section>
 
-    @if (!string.IsNullOrWhiteSpace(Model.LastError))
+    @if (!string.IsNullOrWhiteSpace(Model.LastError) &&
+         !Model.YouTubeUploadFailed)
     {
         <div class="error-banner">
             <strong>O pipeline parou nesta etapa.</strong>
@@ -181,11 +219,50 @@
         </div>
     }
 
+    @if (Model.YouTubeUploadFailed)
+    {
+        <div class="error-banner youtube-upload-retry-banner">
+            <div>
+                <strong>O envio ao YouTube falhou, mas o vídeo renderizado está preservado.</strong>
+                <span>@Model.YouTubeUploadError</span>
+            </div>
+            @if (Model.CanUploadToYouTube)
+            {
+                <button class="youtube-button"
+                        hx-post="/projects/@Model.Id/upload-youtube"
+                        hx-swap="none"
+                        hx-disabled-elt="this"
+                        hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                    Tentar enviar novamente
+                </button>
+            }
+            else if (Model.YouTubeConfigured && !Model.YouTubeConnected)
+            {
+                <a class="youtube-button"
+                   href="/youtube/oauth/connect?projectId=@Model.Id">
+                    Reconectar e tentar novamente
+                </a>
+            }
+        </div>
+    }
+
     @if (!string.IsNullOrWhiteSpace(Model.YouTubeUploadWarning))
     {
-        <div class="warning-banner">
-            <strong>O vídeo está no YouTube, mas há uma pendência.</strong>
-            <span>@Model.YouTubeUploadWarning</span>
+        <div class="warning-banner youtube-upload-retry-banner">
+            <div>
+                <strong>O vídeo está no YouTube, mas há uma pendência.</strong>
+                <span>@Model.YouTubeUploadWarning</span>
+            </div>
+            @if (Model.CanUploadToYouTube)
+            {
+                <button class="youtube-button"
+                        hx-post="/projects/@Model.Id/upload-youtube"
+                        hx-swap="none"
+                        hx-disabled-elt="this"
+                        hx-on::after-request="htmx.trigger('#workspace', 'refresh')">
+                    Reenviar thumbnail
+                </button>
+            }
         </div>
     }
 
@@ -226,7 +303,7 @@
             <div>
                 <span class="eyebrow">THUMBNAIL</span>
                 <h2>Crie uma capa para este vídeo</h2>
-                <p>A IA gera o fundo e uma pergunta curta; o título é aplicado pelo sistema.</p>
+                <p>A IA gera somente o fundo; o título já criado com o roteiro é aplicado pelo sistema.</p>
             </div>
             <button class="secondary-button"
                     hx-post="/projects/@Model.Id/generate-thumbnail"
@@ -293,7 +370,12 @@
             <div class="final-video-copy">
                 <span class="eyebrow">VÍDEO FINAL</span>
                 <h2>Pronto para assistir</h2>
-                <p>O arquivo inclui as cenas, a narração fake e as legendas renderizadas.</p>
+                <p>
+                    O arquivo inclui as cenas e a narração
+                    @(Model.BurnSubtitles
+                        ? "com legendas sobrepostas."
+                        : "sem legendas sobrepostas.")
+                </p>
                 <a class="primary-button" href="/media/@Model.FinalVideoPath" download>Download MP4 ↓</a>
             </div>
             <video controls preload="metadata" src="/media/@Model.FinalVideoPath"></video>
@@ -464,9 +546,11 @@
                                         <p>
                                             O áudio tem @DurationLabel(scene.AudioDurationSeconds)
                                             e o vídeo tem @DurationLabel(scene.VideoDurationSeconds).
-                                            Encurte a narração em <b>Ajustar texto</b>, salve e
-                                            gere o <b>Áudio</b> novamente. Ou gere outro
-                                            <b>Visual</b> para buscar um vídeo mais longo.
+                                            Clique primeiro em <b>Visual</b>: o sistema evitará
+                                            este vídeo e buscará outro com duração próxima do áudio,
+                                            sem gerar a voz novamente. Ajuste o texto e o
+                                            <b>Áudio</b> somente se os bancos não tiverem um visual
+                                            compatível.
                                         </p>
                                     </div>
                                 }
@@ -486,7 +570,7 @@
                                         ♪ <span>Áudio</span>
                                     </button>
                                     <button class="icon-button"
-                                            title="Regenerar visual"
+                                            title="Buscar outro visual compatível com a duração do áudio"
                                             aria-label="Regenerar visual da cena @scene.Order"
                                             hx-post="/scene/@scene.Id/regenerate-video"
                                             hx-swap="none"

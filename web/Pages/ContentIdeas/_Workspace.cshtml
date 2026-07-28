@@ -199,7 +199,16 @@
                 </div>
 
                 <div class="ideas-actions">
-                    @if (selected.Status == QuestionStatus.NeedsReview)
+                    @if (selected.CanRetryAnalysis)
+                    {
+                        <form method="post" asp-page-handler="Retry"
+                              hx-post="?handler=Retry&id=@selected.Id"
+                              hx-target="#content-ideas-workspace" hx-swap="outerHTML"
+                              hx-disabled-elt="button">
+                            <button class="primary-button" type="submit">Tentar analisar novamente</button>
+                        </form>
+                    }
+                    else if (selected.Status == QuestionStatus.NeedsReview)
                     {
                         <form method="post" asp-page-handler="Approve"
                               hx-post="?handler=Approve&id=@selected.Id&force=true"

@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure;
 using VideoMaker.Infrastructure.Data;
@@ -36,6 +39,9 @@ public sealed class FakeProviderTests
             CancellationToken.None);
 
         Assert.Equal(first.FullNarration, second.FullNarration);
+        Assert.False(string.IsNullOrWhiteSpace(
+            first.YouTubeDescription));
+        Assert.Contains("#InaêResponde", first.YouTubeHashtags);
         Assert.Equal(10, scenes.Count);
         Assert.Equal(60, scenes.Sum(scene => scene.SuggestedVideoDurationSeconds));
         Assert.All(scenes, scene =>
@@ -93,6 +99,175 @@ public sealed class FakeProviderTests
     }
 
     [Fact]
+    public async Task RendererIgnoresSubtitleAssetWhenOverlayIsDisabled()
+    {
+        using var environment = new TestEnvironment();
+        var audioService = new FakeTextToSpeechService(
+            environment.Storage,
+            environment.AiOptions);
+        var videoService = new FakeVideoGenerationService(
+            environment.Storage,
+            environment.AiOptions,
+            environment.FfmpegOptions,
+            NullLogger<FakeVideoGenerationService>.Instance);
+        var project = new VideoProject
+        {
+            OriginalQuestion = "Como a luz viaja?",
+            Title = "A viagem da luz",
+            BurnSubtitles = false,
+            OutputWidth = 640,
+            OutputHeight = 360
+        };
+        var scene = new Scene
+        {
+            ProjectId = project.Id,
+            Order = 1,
+            Narration = "A luz viaja muito rápido.",
+            DurationSeconds = 8,
+            Status = SceneStatus.VisualReady
+        };
+        var audio = await audioService.GenerateAsync(
+            new SpeechGenerationRequest
+            {
+                ProjectId = project.Id,
+                SceneId = scene.Id,
+                Text = scene.Narration,
+                TargetDurationSeconds = 8
+            },
+            CancellationToken.None);
+        var video = await videoService.GenerateAsync(
+            new VideoGenerationRequest
+            {
+                ProjectId = project.Id,
+                SceneId = scene.Id,
+                Prompt = "Educational light beam, no text.",
+                DurationSeconds = 8
+            },
+            CancellationToken.None);
+        scene.AudioDurationSeconds = audio.DurationSeconds;
+        scene.VideoDurationSeconds = video.DurationSeconds;
+        scene.Assets.AddRange(
+        [
+            new Asset
+            {
+                SceneId = scene.Id,
+                Type = AssetType.Audio,
+                FilePath = audio.AudioFilePath
+            },
+            new Asset
+            {
+                SceneId = scene.Id,
+                Type = AssetType.Video,
+                FilePath = video.VideoFilePath
+            },
+            new Asset
+            {
+                SceneId = scene.Id,
+                Type = AssetType.Subtitle,
+                FilePath = "arquivo-que-nao-existe.srt"
+            }
+        ]);
+        var renderer = new FfmpegVideoRenderer(
+            environment.Storage,
+            environment.FfmpegOptions,
+            environment.ThumbnailOptions,
+            new BackgroundMusicPlaylistSelector(),
+            NullLogger<FfmpegVideoRenderer>.Instance);
+
+        var output = await renderer.RenderAsync(
+            project,
+            [scene],
+            CancellationToken.None);
+
+        Assert.True(File.Exists(environment.Storage.GetAbsolutePath(output)));
+    }
+
+    [Fact]
+    public async Task RendererPrependsTwoSecondBrandedIntroToShorts()
+    {
+        using var environment = new TestEnvironment();
+        var audioService = new FakeTextToSpeechService(
+            environment.Storage,
+            environment.AiOptions);
+        var videoService = new FakeVideoGenerationService(
+            environment.Storage,
+            environment.AiOptions,
+            environment.FfmpegOptions,
+            NullLogger<FakeVideoGenerationService>.Instance);
+        var project = new VideoProject
+        {
+            OriginalQuestion = "Como a luz viaja?",
+            Title = "A viagem da luz",
+            Kind = ProjectKind.YouTubeShort,
+            BurnSubtitles = false,
+            OutputWidth = 360,
+            OutputHeight = 640
+        };
+        var scene = new Scene
+        {
+            ProjectId = project.Id,
+            Order = 1,
+            Narration = "A luz viaja muito rápido.",
+            DurationSeconds = 3,
+            Status = SceneStatus.VisualReady
+        };
+        var audio = await audioService.GenerateAsync(
+            new SpeechGenerationRequest
+            {
+                ProjectId = project.Id,
+                SceneId = scene.Id,
+                Text = scene.Narration,
+                TargetDurationSeconds = 3
+            },
+            CancellationToken.None);
+        var video = await videoService.GenerateAsync(
+            new VideoGenerationRequest
+            {
+                ProjectId = project.Id,
+                SceneId = scene.Id,
+                Prompt = "Educational light beam, no text.",
+                DurationSeconds = 3
+            },
+            CancellationToken.None);
+        scene.AudioDurationSeconds = audio.DurationSeconds;
+        scene.VideoDurationSeconds = video.DurationSeconds;
+        scene.Assets.AddRange(
+        [
+            new Asset
+            {
+                SceneId = scene.Id,
+                Type = AssetType.Audio,
+                FilePath = audio.AudioFilePath
+            },
+            new Asset
+            {
+                SceneId = scene.Id,
+                Type = AssetType.Video,
+                FilePath = video.VideoFilePath
+            }
+        ]);
+        var renderer = new FfmpegVideoRenderer(
+            environment.Storage,
+            environment.FfmpegOptions,
+            environment.ThumbnailOptions,
+            new BackgroundMusicPlaylistSelector(),
+            NullLogger<FfmpegVideoRenderer>.Instance);
+
+        var output = await renderer.RenderAsync(
+            project,
+            [scene],
+            CancellationToken.None);
+        var outputPath = environment.Storage.GetAbsolutePath(output);
+        var outputDuration = await ProbeDurationAsync(outputPath);
+
+        Assert.True(File.Exists(outputPath));
+        Assert.InRange(
+            outputDuration,
+            audio.DurationSeconds + 1.8,
+            audio.DurationSeconds + 2.3);
+    }
+
+    [Fact]
     public async Task FakePipelineReachesCompletedState()
     {
         using var environment = new TestEnvironment();
@@ -130,13 +305,14 @@ public sealed class FakeProviderTests
                 environment.FfmpegOptions,
                 NullLogger<FakeVideoGenerationService>.Instance),
             new NullStockMediaService(),
+            new NullStockMediaImageAnimator(),
             new FfmpegVideoRenderer(
                 environment.Storage,
                 environment.FfmpegOptions,
+                environment.ThumbnailOptions,
                 new BackgroundMusicPlaylistSelector(),
                 NullLogger<FfmpegVideoRenderer>.Instance),
             new ThumbnailGenerationService(
-                new FakeThumbnailBriefGenerationService(environment.AiOptions),
                 new FakeThumbnailBackgroundGenerationService(environment.AiOptions),
                 new ThumbnailComposer(environment.ThumbnailOptions.Value),
                 environment.Storage,
@@ -171,7 +347,9 @@ public sealed class FakeProviderTests
         Assert.Equal(ProjectStatus.Completed, completed.Status);
         Assert.Equal(100, completed.ProgressPercent);
         Assert.NotNull(completed.Script);
-        Assert.Equal(10, completed.Scenes.Count);
+        Assert.Equal(
+            environment.SceneGenerationOptions.Value.TargetSceneCount,
+            completed.Scenes.Count);
         Assert.Equal(60, completed.Scenes.Sum(scene => scene.DurationSeconds));
         Assert.All(completed.Scenes, scene =>
         {
@@ -196,6 +374,127 @@ public sealed class FakeProviderTests
         Assert.Equal(720, thumbnail.Height);
     }
 
+    [Theory]
+    [InlineData(VisualType.StockVideo)]
+    [InlineData(VisualType.AiImage)]
+    public async Task StockImagesAreAnimatedAndSourceIsExcludedLater(
+        VisualType visualType)
+    {
+        using var environment = new TestEnvironment();
+        var databaseOptions = new DbContextOptionsBuilder<VideoMakerDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+        await using var db = new VideoMakerDbContext(databaseOptions);
+        var oldSource = StockImage("old-source");
+        var scene = new Scene
+        {
+            Order = 1,
+            Narration = "Narração de teste.",
+            DurationSeconds = 6,
+            AudioDurationSeconds = 6,
+            VisualType = visualType,
+            Prompt = "river seen from above",
+            Status = SceneStatus.VisualReady
+        };
+        scene.Assets.Add(new Asset
+        {
+            SceneId = scene.Id,
+            Type = AssetType.Video,
+            FilePath = "old-visual.mp4",
+            Provider = "ViduQ2",
+            Model = "viduq2-turbo",
+            ExternalJobId = "old-vidu-task",
+            SourceMetadataJson = JsonSerializer.Serialize(
+                oldSource,
+                new JsonSerializerOptions
+                {
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                })
+        });
+        var project = new VideoProject
+        {
+            CharacterId = Guid.NewGuid(),
+            CharacterName = "Inaê",
+            CharacterSystemPrompt = "Narre de forma clara.",
+            VoiceProvider = "Fake",
+            OriginalQuestion = "Como os rios se formam?",
+            Title = "Formação dos rios",
+            VideoModel = "stock-video",
+            Scenes = [scene]
+        };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync(CancellationToken.None);
+
+        var newSource = StockImage("new-source");
+        var stockMedia = new CapturingStockMediaService(newSource);
+        var imageGeneration =
+            new CapturingStockMediaImageGenerationService(newSource);
+        var animator = new CapturingStockMediaImageAnimator();
+        var pipeline = new ProjectPipeline(
+            db,
+            new CharacterService(db, environment.AiOptions),
+            new FakeTextGenerationService(environment.AiOptions),
+            new FakeTextToSpeechService(
+                environment.Storage,
+                environment.AiOptions),
+            imageGeneration,
+            new FakeVideoGenerationService(
+                environment.Storage,
+                environment.AiOptions,
+                environment.FfmpegOptions,
+                NullLogger<FakeVideoGenerationService>.Instance),
+            stockMedia,
+            animator,
+            new FfmpegVideoRenderer(
+                environment.Storage,
+                environment.FfmpegOptions,
+                environment.ThumbnailOptions,
+                new BackgroundMusicPlaylistSelector(),
+                NullLogger<FfmpegVideoRenderer>.Instance),
+            new ThumbnailGenerationService(
+                new FakeThumbnailBackgroundGenerationService(
+                    environment.AiOptions),
+                new ThumbnailComposer(environment.ThumbnailOptions.Value),
+                environment.Storage,
+                environment.ThumbnailOptions),
+            new NullYouTubeService(),
+            environment.Storage,
+            environment.AiOptions,
+            environment.SceneGenerationOptions,
+            environment.ThumbnailOptions);
+
+        await pipeline.ExecuteAsync(
+            new ProjectJob
+            {
+                ProjectId = project.Id,
+                SceneId = scene.Id,
+                Type = JobType.RegenerateSceneVisual
+            },
+            CancellationToken.None);
+
+        db.ChangeTracker.Clear();
+        var savedScene = await db.Scenes
+            .Include(item => item.Assets)
+            .SingleAsync(
+                item => item.Id == scene.Id,
+                CancellationToken.None);
+        var visual = Assert.Single(savedScene.Assets);
+        Assert.Equal(AssetType.Video, visual.Type);
+        Assert.Equal("ViduQ2", visual.Provider);
+        Assert.Equal("vidu-new-task", visual.ExternalJobId);
+        Assert.Contains("\"provider\":\"Pexels\"", visual.SourceMetadataJson);
+        Assert.NotNull(animator.Request);
+        Assert.Equal(newSource.LocalPath, animator.Request.FirstFrameImagePath);
+        var excludedAssets = visualType == VisualType.StockVideo
+            ? stockMedia.Request!.ExcludedAssets
+            : imageGeneration.Request!.ExcludedStockMediaAssets;
+        Assert.Contains(
+            excludedAssets,
+            item =>
+                item.Provider == "Pexels" &&
+                item.ProviderAssetId == "old-source");
+    }
+
     private static AiProviderOptions FakeOptions() => new()
     {
         Text = new TextProviderOptions { Provider = "Fake" },
@@ -213,6 +512,52 @@ public sealed class FakeProviderTests
         Assert.Equal(count, read);
         return buffer;
     }
+
+    private static async Task<double> ProbeDurationAsync(string path)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "ffprobe",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        startInfo.ArgumentList.Add("-v");
+        startInfo.ArgumentList.Add("error");
+        startInfo.ArgumentList.Add("-show_entries");
+        startInfo.ArgumentList.Add("format=duration");
+        startInfo.ArgumentList.Add("-of");
+        startInfo.ArgumentList.Add("default=noprint_wrappers=1:nokey=1");
+        startInfo.ArgumentList.Add(path);
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Não foi possível iniciar o ffprobe.");
+        var standardOutput = await process.StandardOutput.ReadToEndAsync();
+        var standardError = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"O ffprobe falhou ao ler a duração do vídeo: {standardError}");
+        }
+
+        return double.Parse(
+            standardOutput.Trim(),
+            NumberStyles.Float,
+            CultureInfo.InvariantCulture);
+    }
+
+    private static StockMediaAsset StockImage(string id) => new()
+    {
+        Provider = "Pexels",
+        ProviderAssetId = id,
+        MediaType = StockMediaType.Image,
+        SourceUrl = $"https://www.pexels.com/photo/{id}",
+        DownloadUrl = $"https://images.pexels.com/{id}.jpg",
+        LocalPath = $"projects/test/scenes/test/stock-pexels-{id}.jpg",
+        SearchQuery = "river"
+    };
 
     private sealed class TestEnvironment : IDisposable
     {
@@ -270,6 +615,75 @@ public sealed class FakeProviderTests
             Task.FromResult<StockMediaAsset?>(null);
     }
 
+    private sealed class CapturingStockMediaService(StockMediaAsset result)
+        : IStockMediaService
+    {
+        public StockMediaSearchRequest? Request { get; private set; }
+
+        public Task<StockMediaAsset?> FindMediaAsync(
+            StockMediaSearchRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Request = request;
+            return Task.FromResult<StockMediaAsset?>(result);
+        }
+    }
+
+    private sealed class CapturingStockMediaImageGenerationService(
+        StockMediaAsset result)
+        : IImageGenerationService
+    {
+        public ImageGenerationRequest? Request { get; private set; }
+
+        public Task<ImageGenerationResult> GenerateAsync(
+            ImageGenerationRequest request,
+            CancellationToken cancellationToken)
+        {
+            Request = request;
+            return Task.FromResult(new ImageGenerationResult
+            {
+                ImageFilePath = result.LocalPath!,
+                Provider = result.Provider,
+                Model = "stock-image",
+                ExternalJobId = result.ProviderAssetId,
+                SourceAsset = result
+            });
+        }
+    }
+
+    private sealed class CapturingStockMediaImageAnimator
+        : IStockMediaImageAnimator
+    {
+        public VideoGenerationRequest? Request { get; private set; }
+
+        public Task<VideoGenerationResult?> TryAnimateAsync(
+            StockMediaAsset source,
+            VideoGenerationRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Request = request;
+            return Task.FromResult<VideoGenerationResult?>(new()
+            {
+                VideoFilePath = "projects/test/scenes/test/visual.mp4",
+                Provider = "ViduQ2",
+                Model = "viduq2-turbo",
+                ExternalJobId = "vidu-new-task",
+                DurationSeconds = request.DurationSeconds,
+                SourceAsset = source
+            });
+        }
+    }
+
+    private sealed class NullStockMediaImageAnimator
+        : IStockMediaImageAnimator
+    {
+        public Task<VideoGenerationResult?> TryAnimateAsync(
+            StockMediaAsset source,
+            VideoGenerationRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<VideoGenerationResult?>(null);
+    }
+
     private sealed class NullYouTubeService : IYouTubeService
     {
         public bool IsConfigured => false;
@@ -284,6 +698,18 @@ public sealed class FakeProviderTests
 
         public Task<bool> IsConnectedAsync(CancellationToken cancellationToken) =>
             Task.FromResult(false);
+
+        public Task<bool> HasUploadPermissionAsync(
+            CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
+        public Task<bool> HasCommentsPermissionAsync(
+            CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
+        public Task<YouTubeConnectedAccount?> GetConnectedAccountAsync(
+            CancellationToken cancellationToken) =>
+            Task.FromResult<YouTubeConnectedAccount?>(null);
 
         public Task<YouTubePublishResult> PublishAsync(
             YouTubePublishRequest request,

@@ -1,81 +1,84 @@
 @page
-@model IndexModel
+@attribute [AllowAnonymous]
+@inject IOptions<PublicSiteOptions> SiteOptions
 @{
-    ViewData["Title"] = "Criar vídeo";
+    Layout = "_PublicLayout";
+    ViewData["Title"] = "Automação editorial de vídeos";
+    ViewData["Description"] = "Aplicação privada para criar, revisar, renderizar e publicar vídeos educativos com assistência de IA.";
+    ViewData["CanonicalPath"] = "/";
 }
 
-<section class="hero">
-    <div class="hero-copy">
-        <span class="eyebrow">DA PERGUNTA AO VÍDEO</span>
-        <h1>Qual ideia você quer<br /><span>transformar em vídeo?</span></h1>
-        <p>Digite uma ou mais perguntas. A fábrica prepara o roteiro, a narração, as cenas e as mídias para você revisar antes da renderização.</p>
-    </div>
-
-    <form class="prompt-box"
-          method="post"
-          action="/projects"
-          hx-post="/projects"
-          hx-swap="none"
-          hx-disabled-elt="button"
-          aria-label="Criar novo projeto">
-        <label for="question">Sua pergunta</label>
-        <textarea id="question"
-                  name="question"
-                  required
-                  maxlength="8000"
-                  autofocus
-                  placeholder="Ex.: Por que o céu é azul?&#10;Como os satélites da Starlink se comunicam?"></textarea>
-        <div class="character-picker">
-            <div>
-                <label for="characterId">Personagem narrador</label>
-                <span>A identidade e a voz serão preservadas neste projeto.</span>
-            </div>
-            <div class="character-picker-control">
-                <select id="characterId" name="characterId">
-                    @foreach (var character in Model.ActiveCharacters)
-                    {
-                        <option value="@character.Id"
-                                selected="@(character.Id == Model.SelectedCharacterId)">
-                            @character.Name@(character.IsDefault ? " · padrão" : "")
-                        </option>
-                    }
-                </select>
-                <a href="/app/characters">Gerenciar</a>
-            </div>
+<section class="public-hero">
+    <div class="public-hero-copy">
+        <span class="eyebrow">FLUXO EDITORIAL PRIVADO</span>
+        <h1>Da pergunta ao vídeo,<br /><span>com revisão humana.</span></h1>
+        <p>
+            O @SiteOptions.Value.ProjectName reúne roteiro, narração, cenas,
+            mídia, thumbnail e publicação em um fluxo único para a equipe responsável.
+        </p>
+        <div class="public-actions">
+            <a class="primary-button" href="/login">Acesso administrativo <span aria-hidden="true">→</span></a>
+            <a class="secondary-button" href="/privacidade">Como os dados são usados</a>
         </div>
-        <div class="prompt-footer">
-            <div class="pipeline-hint" aria-label="Etapas automáticas">
-                <span>Roteiro</span><i></i><span>Cenas</span><i></i><span>Mídia</span>
-            </div>
-            <button class="primary-button" type="submit">
-                <span>Gerar projeto</span>
-                <span aria-hidden="true">→</span>
-            </button>
-        </div>
-    </form>
-
-    <div class="trust-row">
-        <span>✓ Editável antes do render</span>
-        <span>✓ Cenas de 5–12 segundos</span>
-        <span>✓ Pipeline assíncrono</span>
     </div>
+    <aside class="public-process-card" aria-label="Etapas do processo">
+        <span class="process-label">PROCESSO CONTROLADO</span>
+        <ol>
+            <li><strong>01</strong><span><b>Planejar</b>Roteiro e identidade editorial</span></li>
+            <li><strong>02</strong><span><b>Produzir</b>Voz, cenas, mídia e thumbnail</span></li>
+            <li><strong>03</strong><span><b>Revisar</b>Conteúdo antes da renderização</span></li>
+            <li><strong>04</strong><span><b>Publicar</b>Envio autorizado ao YouTube</span></li>
+        </ol>
+    </aside>
 </section>
 
-@if (Model.RecentProjects.Count > 0)
-{
-    <section class="recent-section">
-        <div class="section-heading">
-            <div>
-                <span class="eyebrow">CONTINUE DE ONDE PAROU</span>
-                <h2>Projetos recentes</h2>
-            </div>
-            <a class="text-link" href="/app/projects">Ver todos →</a>
-        </div>
-        <div class="project-grid">
-            @foreach (var project in Model.RecentProjects)
-            {
-                <partial name="_ProjectCard" model="project" />
-            }
-        </div>
-    </section>
-}
+<section class="public-trust" aria-label="Características da aplicação">
+    <article>
+        <span aria-hidden="true">✦</span>
+        <h2>Uso privado</h2>
+        <p>A operação é restrita a uma conta administrativa configurada pelo responsável.</p>
+    </article>
+    <article>
+        <span aria-hidden="true">◉</span>
+        <h2>Controle editorial</h2>
+        <p>Roteiro, cenas, título e mídia permanecem revisáveis antes da publicação.</p>
+    </article>
+    <article>
+        <span aria-hidden="true">↗</span>
+        <h2>YouTube autorizado</h2>
+        <p>A conta do canal é conectada por OAuth e pode revogar o acesso quando quiser.</p>
+    </article>
+</section>
+
+<section class="public-explainer">
+    <div>
+        <span class="eyebrow">TRANSPARÊNCIA</span>
+        <h2>Integrações sob controle do responsável</h2>
+    </div>
+    <p>
+        O acesso ao YouTube é usado somente para identificar o canal conectado,
+        ler comentários quando a automação de Shorts é habilitada e publicar
+        vídeos e thumbnails aprovados no fluxo interno.
+    </p>
+</section>
+
+<section class="public-disclosure">
+    <div>
+        <span class="eyebrow">USO DA YOUTUBE DATA API</span>
+        <h2>Uma ferramenta do proprietário para os próprios canais</h2>
+    </div>
+    <div>
+        <p>
+            A inteligência artificial auxilia na criação de roteiro, narração,
+            imagens, edição e metadados. A YouTube Data API é usada para publicar
+            o resultado somente nos canais administrados pelo proprietário desta
+            aplicação.
+        </p>
+        <p>
+            A ferramenta não é um SaaS e não permite que terceiros criem contas
+            ou conectem seus canais. O acesso ao YouTube acontece por OAuth 2.0 e
+            pode ser revogado a qualquer momento na
+            <a href="@SiteOptions.Value.GooglePermissionsUrl" rel="external noopener" target="_blank">página de permissões da Conta Google</a>.
+        </p>
+    </div>
+</section>

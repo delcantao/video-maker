@@ -17,6 +17,7 @@ public sealed class ProjectPipeline(
     IImageGenerationService images,
     IVideoGenerationService videos,
     IStockMediaService stockMedia,
+    IStockMediaImageAnimator stockImageAnimator,
     IVideoRenderer renderer,
     IThumbnailGenerationService thumbnails,
     IYouTubeService youTube,
@@ -46,6 +47,7 @@ public sealed class ProjectPipeline(
 
         project.LastError = null;
         project.UpdatedAt = DateTimeOffset.UtcNow;
+        NormalizeShortDuration(project);
         await characters.EnsureProjectCharacterAsync(
             project,
             cancellationToken);
@@ -151,6 +153,36 @@ public sealed class ProjectPipeline(
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    private void NormalizeShortDuration(VideoProject project)
+    {
+        if (project.Kind != ProjectKind.YouTubeShort)
+        {
+            return;
+        }
+
+        var targetSceneCount =
+            project.TargetSceneCount ??
+            _sceneGenerationOptions.TargetSceneCount;
+        var minSceneDurationSeconds =
+            project.MinSceneDurationSeconds ??
+            _sceneGenerationOptions.MinSceneDurationSeconds;
+        var maxSceneDurationSeconds =
+            project.MaxSceneDurationSeconds ??
+            _sceneGenerationOptions.MaxSceneDurationSeconds;
+        var desiredDurationSeconds =
+            project.DesiredDurationSeconds ??
+            _sceneGenerationOptions.DesiredProjectDurationSeconds;
+        project.TargetSceneCount = targetSceneCount;
+        project.MinSceneDurationSeconds = minSceneDurationSeconds;
+        project.MaxSceneDurationSeconds = maxSceneDurationSeconds;
+        project.DesiredDurationSeconds =
+            SceneDurationPlanner.ClampDesiredDuration(
+                desiredDurationSeconds,
+                targetSceneCount,
+                minSceneDurationSeconds,
+                maxSceneDurationSeconds);
+    }
+
     private async Task GenerateThumbnailAsync(
         VideoProject project,
         ThumbnailFormat format,
@@ -176,7 +208,6 @@ public sealed class ProjectPipeline(
                 Format = format,
                 OriginalQuestion = project.OriginalQuestion,
                 VideoTitle = project.Script.Title,
-                Script = project.Script.FullText,
                 ScenePrompts = project.Scenes
                     .OrderBy(scene => scene.Order)
                     .Select(scene => scene.Prompt)
@@ -222,6 +253,12 @@ public sealed class ProjectPipeline(
                 "Configure o OAuth do YouTube antes de publicar.");
         }
 
+        if (!await youTube.HasUploadPermissionAsync(cancellationToken))
+        {
+            throw new ProviderException(
+                "A conta conectada não autorizou o envio de vídeos. Reconecte a conta e permita uploads no YouTube.");
+        }
+
         project.Status = ProjectStatus.Publishing;
         project.LastError = null;
         project.UpdatedAt = DateTimeOffset.UtcNow;
@@ -232,7 +269,7 @@ public sealed class ProjectPipeline(
             {
                 ProjectId = project.Id,
                 Title = project.Script?.Title ?? project.Title,
-                Description = BuildYouTubeDescription(project),
+                Description = YouTubeDescriptionBuilder.Build(project),
                 VideoFilePath = project.FinalVideoPath,
                 ThumbnailFilePath = project.ThumbnailPath,
                 ExistingVideoId = project.YouTubeVideoId
@@ -243,19 +280,6 @@ public sealed class ProjectPipeline(
         project.YouTubeUploadedAt = result.UploadedAt;
         project.YouTubeThumbnailUploaded = result.ThumbnailUploaded;
         project.YouTubeUploadWarning = result.Warning;
-    }
-
-    private static string BuildYouTubeDescription(VideoProject project)
-    {
-        var sections = new[]
-        {
-            $"Pergunta: {project.OriginalQuestion}",
-            project.Script?.FullText,
-            project.Kind == ProjectKind.YouTubeShort ? "#Shorts" : null
-        };
-        return string.Join(
-            "\n\n",
-            sections.Where(value => !string.IsNullOrWhiteSpace(value)));
     }
 
     private async Task GenerateScriptAsync(
@@ -294,6 +318,15 @@ public sealed class ProjectPipeline(
         project.Script.Hook = generated.Hook;
         project.Script.FullText = generated.FullNarration;
         project.Script.Conclusion = generated.Conclusion;
+        project.Script.YouTubeDescription =
+            generated.YouTubeDescription[..Math.Min(
+                generated.YouTubeDescription.Length,
+                600)];
+        var youtubeHashtags = string.Join(
+            ' ',
+            generated.YouTubeHashtags);
+        project.Script.YouTubeHashtags =
+            youtubeHashtags[..Math.Min(youtubeHashtags.Length, 500)];
         project.Script.Provider = generated.Provider;
         project.Script.Model = generated.Model;
         if (!string.IsNullOrWhiteSpace(generated.Title))
@@ -530,6 +563,8 @@ public sealed class ProjectPipeline(
         var current = scene.Assets
             .Where(x => x.Type is AssetType.Image or AssetType.Video)
             .ToArray();
+        var excludedStockMediaAssets =
+            FindExcludedStockMediaAssets(current);
         scene.Status = SceneStatus.VisualGenerating;
         scene.StartedAt = DateTimeOffset.UtcNow;
         scene.CompletedAt = null;
@@ -550,9 +585,13 @@ public sealed class ProjectPipeline(
                         Attempt = scene.AttemptCount,
                         Prompt = scene.Prompt,
                         DurationSeconds = (int)Math.Ceiling(scene.DurationSeconds),
+                        TargetDurationSeconds =
+                            scene.AudioDurationSeconds ??
+                            scene.DurationSeconds,
                         AspectRatio = ProjectAspectRatio(project),
                         Resolution = _videoOptions.Resolution,
-                        Model = project.VideoModel
+                        Model = project.VideoModel,
+                        ExcludedStockMediaAssets = excludedStockMediaAssets
                     },
                     cancellationToken);
                 asset = new Asset
@@ -579,36 +618,64 @@ public sealed class ProjectPipeline(
                         AllowVideos = true,
                         AllowImages = true,
                         Orientation = ProjectAspectRatio(project),
-                        MaxResults = 10,
+                        MaxResults = 30,
                         ProjectId = project.Id,
                         SceneId = scene.Id,
                         TargetDurationSeconds = scene.AudioDurationSeconds
-                            ?? scene.DurationSeconds
+                            ?? scene.DurationSeconds,
+                        ExcludedAssets = excludedStockMediaAssets
                     },
                     cancellationToken);
                 if (result?.LocalPath is not null)
                 {
-                    var duration = result.Duration?.TotalSeconds;
-                    asset = new Asset
-                    {
-                        SceneId = scene.Id,
-                        Type = result.MediaType == StockMediaType.Video
-                            ? AssetType.Video
-                            : AssetType.Image,
-                        FilePath = result.LocalPath,
-                        Provider = result.Provider,
-                        Model = $"stock-{result.MediaType.ToString().ToLowerInvariant()}",
-                        ExternalJobId = result.ProviderAssetId,
-                        DurationSeconds = duration,
-                        SourceMetadataJson = JsonSerializer.Serialize(
+                    var animation = result.MediaType == StockMediaType.Image
+                        ? await TryAnimateStockImageAsync(
+                            project,
+                            scene,
                             result,
-                            SourceMetadataJsonOptions)
-                    };
-                    scene.VideoDurationSeconds =
-                        result.MediaType == StockMediaType.Video
-                            ? duration
-                            : null;
-                    scene.ExternalJobId = result.ProviderAssetId;
+                            cancellationToken)
+                        : null;
+                    if (animation is not null)
+                    {
+                        asset = new Asset
+                        {
+                            SceneId = scene.Id,
+                            Type = AssetType.Video,
+                            FilePath = animation.VideoFilePath,
+                            Provider = animation.Provider,
+                            Model = animation.Model,
+                            ExternalJobId = animation.ExternalJobId,
+                            DurationSeconds = animation.DurationSeconds,
+                            SourceMetadataJson = SerializeSource(
+                                animation.SourceAsset ?? result)
+                        };
+                        scene.VideoDurationSeconds =
+                            animation.DurationSeconds;
+                        scene.ExternalJobId = animation.ExternalJobId;
+                    }
+                    else
+                    {
+                        var duration = result.Duration?.TotalSeconds;
+                        asset = new Asset
+                        {
+                            SceneId = scene.Id,
+                            Type = result.MediaType == StockMediaType.Video
+                                ? AssetType.Video
+                                : AssetType.Image,
+                            FilePath = result.LocalPath,
+                            Provider = result.Provider,
+                            Model =
+                                $"stock-{result.MediaType.ToString().ToLowerInvariant()}",
+                            ExternalJobId = result.ProviderAssetId,
+                            DurationSeconds = duration,
+                            SourceMetadataJson = SerializeSource(result)
+                        };
+                        scene.VideoDurationSeconds =
+                            result.MediaType == StockMediaType.Video
+                                ? duration
+                                : null;
+                        scene.ExternalJobId = result.ProviderAssetId;
+                    }
                 }
                 else
                 {
@@ -622,6 +689,7 @@ public sealed class ProjectPipeline(
                 asset = await CreateConfiguredImageAssetAsync(
                     project,
                     scene,
+                    animateStockImage: true,
                     cancellationToken);
             }
             else
@@ -629,6 +697,7 @@ public sealed class ProjectPipeline(
                 asset = await CreateConfiguredImageAssetAsync(
                     project,
                     scene,
+                    animateStockImage: false,
                     cancellationToken);
             }
 
@@ -663,6 +732,7 @@ public sealed class ProjectPipeline(
     private async Task<Asset> CreateConfiguredImageAssetAsync(
         VideoProject project,
         Scene scene,
+        bool animateStockImage,
         CancellationToken cancellationToken)
     {
         var result = await images.GenerateAsync(
@@ -671,9 +741,39 @@ public sealed class ProjectPipeline(
                 ProjectId = project.Id,
                 SceneId = scene.Id,
                 Prompt = scene.Prompt,
-                AspectRatio = ProjectAspectRatio(project)
+                AspectRatio = ProjectAspectRatio(project),
+                ExcludedStockMediaAssets = FindExcludedStockMediaAssets(
+                    scene.Assets.Where(asset =>
+                        asset.Type is AssetType.Image or AssetType.Video))
             },
             cancellationToken);
+        if (animateStockImage &&
+            result.SourceAsset is { MediaType: StockMediaType.Image } source)
+        {
+            var animation = await TryAnimateStockImageAsync(
+                project,
+                scene,
+                source,
+                cancellationToken);
+            if (animation is not null)
+            {
+                scene.VideoDurationSeconds = animation.DurationSeconds;
+                scene.ExternalJobId = animation.ExternalJobId;
+                return new Asset
+                {
+                    SceneId = scene.Id,
+                    Type = AssetType.Video,
+                    FilePath = animation.VideoFilePath,
+                    Provider = animation.Provider,
+                    Model = animation.Model,
+                    ExternalJobId = animation.ExternalJobId,
+                    DurationSeconds = animation.DurationSeconds,
+                    SourceMetadataJson = SerializeSource(
+                        animation.SourceAsset ?? source)
+                };
+            }
+        }
+
         scene.VideoDurationSeconds = null;
         scene.ExternalJobId = result.ExternalJobId;
         return new Asset
@@ -688,10 +788,92 @@ public sealed class ProjectPipeline(
         };
     }
 
+    private Task<VideoGenerationResult?> TryAnimateStockImageAsync(
+        VideoProject project,
+        Scene scene,
+        StockMediaAsset source,
+        CancellationToken cancellationToken)
+    {
+        var targetDuration =
+            scene.AudioDurationSeconds ??
+            scene.DurationSeconds;
+        return stockImageAnimator.TryAnimateAsync(
+            source,
+            new VideoGenerationRequest
+            {
+                ProjectId = project.Id,
+                SceneId = scene.Id,
+                Attempt = scene.AttemptCount,
+                Prompt = scene.Prompt,
+                DurationSeconds = (int)Math.Ceiling(targetDuration),
+                TargetDurationSeconds = targetDuration,
+                AspectRatio = ProjectAspectRatio(project),
+                Resolution = _videoOptions.Resolution,
+                FirstFrameImagePath = source.LocalPath,
+                Model = _videoOptions.ImageToVideoModel
+            },
+            cancellationToken);
+    }
+
     private static string? SerializeSource(StockMediaAsset? source) =>
         source is null
             ? null
             : JsonSerializer.Serialize(source, SourceMetadataJsonOptions);
+
+    private static IReadOnlyCollection<StockMediaAssetIdentity>
+        FindExcludedStockMediaAssets(IEnumerable<Asset> assets)
+    {
+        var identities = new List<StockMediaAssetIdentity>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var asset in assets)
+        {
+            AddIdentity(asset.Provider, asset.ExternalJobId);
+            if (string.IsNullOrWhiteSpace(asset.SourceMetadataJson))
+            {
+                continue;
+            }
+
+            try
+            {
+                var source = JsonSerializer.Deserialize<StockMediaAsset>(
+                    asset.SourceMetadataJson,
+                    SourceMetadataJsonOptions);
+                if (source is not null)
+                {
+                    AddIdentity(source.Provider, source.ProviderAssetId);
+                }
+            }
+            catch (JsonException)
+            {
+                // Metadados legados inválidos não devem impedir a regeneração.
+            }
+            catch (NotSupportedException)
+            {
+                // Metadados legados inválidos não devem impedir a regeneração.
+            }
+        }
+
+        return identities;
+
+        void AddIdentity(string? provider, string? providerAssetId)
+        {
+            if (string.IsNullOrWhiteSpace(provider) ||
+                string.IsNullOrWhiteSpace(providerAssetId))
+            {
+                return;
+            }
+
+            var normalizedProvider = provider.Trim();
+            var normalizedAssetId = providerAssetId.Trim();
+            if (seen.Add($"{normalizedProvider}\n{normalizedAssetId}"))
+            {
+                identities.Add(new StockMediaAssetIdentity(
+                    normalizedProvider,
+                    normalizedAssetId));
+            }
+        }
+    }
 
     private string ProjectAspectRatio(VideoProject project) =>
         string.IsNullOrWhiteSpace(project.AspectRatio)
@@ -730,7 +912,9 @@ public sealed class ProjectPipeline(
 
     private static void ValidateReadyToRender(VideoProject project)
     {
-        var issue = RenderReadiness.FindIssue(project.Scenes);
+        var issue = RenderReadiness.FindIssue(
+            project.Scenes,
+            project.BurnSubtitles);
         if (issue is not null)
         {
             throw new InvalidOperationException(issue);

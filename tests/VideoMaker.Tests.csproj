@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../domain/VideoMaker.Domain.csproj" />
     <ProjectReference Include="../infrastructure/VideoMaker.Infrastructure.csproj" />
+    <ProjectReference Include="../web/VideoMaker.Web.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.4" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="9.0.4" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="9.0.4" />
@@ -22,6 +23,10 @@
   <ItemGroup>
     <Content Include="../assets/fonts/bebas-neue/BebasNeue-Regular.ttf">
       <Link>fonts/bebas-neue/BebasNeue-Regular.ttf</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="../assets/video/shorts/*.mp4">
+      <Link>video/shorts/%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

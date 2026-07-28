@@ -20,7 +20,9 @@ public sealed class IndexModel(
     public ShortsDashboard Dashboard { get; private set; } =
         ShortsDashboard.Empty;
     public bool CommentProviderConfigured { get; private set; }
+    public bool YouTubeAuthenticated { get; private set; }
     public bool YouTubeConnected { get; private set; }
+    public YouTubeConnectedAccount? YouTubeAccount { get; private set; }
     public string? OperationMessage { get; private set; }
     public bool OperationFailed { get; private set; }
 
@@ -111,10 +113,15 @@ public sealed class IndexModel(
     private async Task LoadAsync(CancellationToken cancellationToken)
     {
         CommentProviderConfigured = commentProvider.IsConfigured;
+        YouTubeAuthenticated = await youTube.IsConnectedAsync(
+            cancellationToken);
+        YouTubeAccount = YouTubeAuthenticated
+            ? await youTube.GetConnectedAccountAsync(cancellationToken)
+            : null;
         YouTubeConnected =
-            await youTube.IsConnectedAsync(cancellationToken) &&
+            YouTubeAuthenticated &&
             await youTubeTokens.HasScopeAsync(
-                YouTubeService.ReadScope,
+                YouTubeService.CommentsScope,
                 cancellationToken);
         var comments = await db.Comments.CountAsync(cancellationToken);
         var rejected = await db.Comments.CountAsync(

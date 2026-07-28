@@ -22,6 +22,7 @@ public sealed record ProjectWorkspaceViewModel(
     DateTimeOffset UpdatedAt,
     string? LastError,
     string? FinalVideoPath,
+    bool BurnSubtitles,
     string? ThumbnailPath,
     string? ThumbnailQuestion,
     string? ThumbnailProvider,
@@ -32,9 +33,12 @@ public sealed record ProjectWorkspaceViewModel(
     string? InstagramThumbnailModel,
     bool YouTubeConfigured,
     bool YouTubeConnected,
+    YouTubeConnectedAccount? YouTubeAccount,
     string? YouTubeUrl,
     bool YouTubeThumbnailUploaded,
     string? YouTubeUploadWarning,
+    bool YouTubeUploadFailed,
+    string? YouTubeUploadError,
     bool CanUploadToYouTube,
     string? Script,
     ProviderDiagnostics Providers,
@@ -43,6 +47,11 @@ public sealed record ProjectWorkspaceViewModel(
     bool IsBusy,
     bool CanRender,
     string? RenderBlockReason);
+
+public sealed record YouTubeAccountBadgeViewModel(
+    YouTubeConnectedAccount Account,
+    string ConnectUrl,
+    string Label);
 
 public sealed record SceneViewModel(
     Guid Id,

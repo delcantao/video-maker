@@ -1,0 +1,50 @@
+@page "/suporte"
+@attribute [AllowAnonymous]
+@inject IOptions<PublicSiteOptions> SiteOptions
+@{
+    Layout = "_PublicLayout";
+    ViewData["Title"] = "Suporte";
+    ViewData["Description"] = "Canal de suporte, privacidade e revogação de acesso do AI Video Factory.";
+    ViewData["CanonicalPath"] = "/suporte";
+    var site = SiteOptions.Value;
+}
+
+<section class="support-page">
+    <header class="legal-heading">
+        <span class="eyebrow">FALE COM O RESPONSÁVEL</span>
+        <h1>Suporte</h1>
+        <p>Atendimento para acesso, privacidade e integração com o YouTube.</p>
+    </header>
+    <div class="support-notice">
+        O @site.ProjectName é uma ferramenta privada de criação e publicação de
+        vídeos educativos. Não é oferecido como produto nem possui suporte
+        comercial para o público.
+    </div>
+    <div class="support-grid">
+        <article class="support-card support-primary">
+            <span class="support-icon" aria-hidden="true">↗</span>
+            <h2>Contato por e-mail</h2>
+            <p>
+                Descreva o problema e, se aplicável, informe o canal ou o vídeo
+                envolvido. Não envie senhas, chaves de API ou tokens.
+            </p>
+            <a class="primary-button" href="mailto:@site.SupportEmail">@site.SupportEmail</a>
+        </article>
+        <article class="support-card">
+            <h2>Privacidade e exclusão</h2>
+            <p>
+                Use o mesmo endereço para solicitar acesso aos dados, exclusão das
+                informações importadas ou remoção da conexão do YouTube.
+            </p>
+            <a href="/privacidade">Consultar a política de privacidade →</a>
+        </article>
+        <article class="support-card">
+            <h2>Revogar o YouTube</h2>
+            <p>
+                Você também pode interromper imediatamente o acesso removendo a
+                autorização nas configurações da Conta Google.
+            </p>
+            <a href="@site.GooglePermissionsUrl" rel="external noopener" target="_blank">Gerenciar permissões no Google →</a>
+        </article>
+    </div>
+</section>

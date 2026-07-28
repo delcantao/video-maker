@@ -1,34 +1,57 @@
+@inject IAntiforgery Antiforgery
+@inject IOptions<PublicSiteOptions> SiteOptions
+@{
+    var site = SiteOptions.Value;
+    var csrfToken = Antiforgery.GetAndStoreTokens(Context).RequestToken;
+}
 <!doctype html>
 <html lang="pt-BR">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Transforme perguntas em vídeos educativos narrados." />
-    <title>@ViewData["Title"] · AI Video Factory</title>
+    <meta name="description" content="Área administrativa privada do @site.ProjectName." />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="csrf-token" content="@csrfToken" />
+    <title>@ViewData["Title"] · @site.ProjectName</title>
+    <link rel="icon" type="image/svg+xml" href="~/favicon.svg" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
     <script src="~/js/site.js" asp-append-version="true" defer></script>
 </head>
-<body>
-    <header class="topbar">
-        <a class="brand" href="/">
+<body class="app-body">
+    <header class="topbar app-topbar">
+        <a class="brand" href="/app" aria-label="@site.ProjectName — início">
             <span class="brand-mark" aria-hidden="true">V</span>
-            <span>AI Video Factory</span>
+            <span>@site.ProjectName</span>
         </a>
-        <nav aria-label="Navegação principal">
-            <a href="/">Criar</a>
+        <nav class="app-nav" aria-label="Navegação da aplicação">
+            <a href="/app">Criar</a>
             <a href="/app/projects">Projetos</a>
             <a href="/app/characters">Personagens</a>
-            <a href="/app/content-ideas">Nova ideia</a>
+            <a href="/app/content-ideas">Ideias</a>
             <a href="/app/shorts">Shorts</a>
         </nav>
+        <div class="auth-summary">
+            <span class="auth-user" title="Sessão administrativa ativa">
+                <span class="auth-dot" aria-hidden="true"></span>
+                @User.Identity?.Name
+            </span>
+            <form method="post" action="/logout">
+                @Html.AntiForgeryToken()
+                <button class="text-button" type="submit">Sair</button>
+            </form>
+        </div>
     </header>
-    <main>
+    <main class="app-main">
         @RenderBody()
     </main>
-    <footer>
-        <span>MVP com provedores fake</span>
-        <span>Roteiro → cenas → mídia → render</span>
+    <footer class="app-footer">
+        <span>@site.ProjectName · operação privada</span>
+        <nav aria-label="Links institucionais">
+            <a href="/privacidade">Privacidade</a>
+            <a href="/termos">Termos</a>
+            <a href="/suporte">Suporte</a>
+        </nav>
     </footer>
     @await RenderSectionAsync("Scripts", required: false)
 </body>

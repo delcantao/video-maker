@@ -13,11 +13,22 @@ public sealed class StockMediaOptions
     public long MaxDownloadBytes { get; set; } = 100 * 1024 * 1024;
     public int MinimumWidth { get; set; } = 1_280;
     public int MinimumHeight { get; set; } = 720;
+    public StockMediaImageFallbackAnimationOptions ImageFallbackAnimation
+    {
+        get;
+        set;
+    } = new();
     public List<StockMediaProviderRegistrationOptions> Providers { get; set; } =
     [
         new() { Name = "Pexels", Priority = 1 },
         new() { Name = "Pixabay", Priority = 2 }
     ];
+}
+
+public sealed class StockMediaImageFallbackAnimationOptions
+{
+    public bool Enabled { get; set; } = true;
+    public string Provider { get; set; } = "ViduQ2";
 }
 
 public sealed class StockMediaProviderRegistrationOptions

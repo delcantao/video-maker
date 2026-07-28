@@ -5,7 +5,7 @@ public sealed class SceneGenerationOptions
     public const string SectionName = "SceneGeneration";
 
     public int DesiredProjectDurationSeconds { get; set; } = 60;
-    public int TargetSceneCount { get; set; } = 10;
-    public int MinSceneDurationSeconds { get; set; } = 5;
-    public int MaxSceneDurationSeconds { get; set; } = 8;
+    public int TargetSceneCount { get; set; } = 12;
+    public int MinSceneDurationSeconds { get; set; } = 3;
+    public int MaxSceneDurationSeconds { get; set; } = 6;
 }

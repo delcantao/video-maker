@@ -17,10 +17,13 @@ public sealed class StockMediaVideoGenerationService(
                 AllowVideos = true,
                 AllowImages = false,
                 Orientation = request.AspectRatio,
-                MaxResults = 10,
+                MaxResults = 30,
                 ProjectId = request.ProjectId,
                 SceneId = request.SceneId,
-                TargetDurationSeconds = request.DurationSeconds
+                TargetDurationSeconds =
+                    request.TargetDurationSeconds ??
+                    request.DurationSeconds,
+                ExcludedAssets = request.ExcludedStockMediaAssets
             },
             cancellationToken);
 
@@ -65,7 +68,8 @@ public sealed class StockMediaImageGenerationService(
                 Orientation = request.AspectRatio,
                 MaxResults = 10,
                 ProjectId = request.ProjectId,
-                SceneId = request.SceneId
+                SceneId = request.SceneId,
+                ExcludedAssets = request.ExcludedStockMediaAssets
             },
             cancellationToken);
 

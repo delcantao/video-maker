@@ -5,7 +5,7 @@ using VideoMaker.Infrastructure;
 using VideoMaker.Infrastructure.Data;
 using VideoMaker.Infrastructure.DB;
 
-namespace VideoMaker.Web.Pages;
+namespace VideoMaker.Web.Pages.App;
 
 public sealed class IndexModel(VideoMakerDbContext db) : PageModel
 {

@@ -23,7 +23,8 @@ public static class YouTubeOAuthEndpoints
             StartAuthorizationAsync);
         endpoints.MapGet(
             "/youtube/oauth/callback",
-            CompleteAuthorizationAsync);
+            CompleteAuthorizationAsync)
+            .AllowAnonymous();
         return endpoints;
     }
 

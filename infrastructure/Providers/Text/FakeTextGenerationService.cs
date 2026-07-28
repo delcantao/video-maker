@@ -36,6 +36,14 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
             Hook = hook,
             FullNarration = narration,
             Conclusion = conclusion,
+            YouTubeDescription =
+                $"Entenda de forma direta os mecanismos por trás de {topic.ToLowerInvariant()}.",
+            YouTubeHashtags =
+            [
+                "#InaêResponde",
+                "#Educação",
+                "#Curiosidades"
+            ],
             Provider = "Fake",
             Model = "fake-text"
         };

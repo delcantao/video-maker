@@ -16,6 +16,7 @@ public sealed class StockMediaVisualGenerationServiceTests
         var service = new StockMediaVideoGenerationService(stockMedia);
         var projectId = Guid.NewGuid();
         var sceneId = Guid.NewGuid();
+        var excluded = new StockMediaAssetIdentity("Pexels", "already-used");
 
         var result = await service.GenerateAsync(
             new VideoGenerationRequest
@@ -24,7 +25,9 @@ public sealed class StockMediaVisualGenerationServiceTests
                 SceneId = sceneId,
                 Prompt = "solar panels renewable energy",
                 DurationSeconds = 8,
-                AspectRatio = "9:16"
+                TargetDurationSeconds = 7.6,
+                AspectRatio = "9:16",
+                ExcludedStockMediaAssets = [excluded]
             },
             CancellationToken.None);
 
@@ -33,7 +36,9 @@ public sealed class StockMediaVisualGenerationServiceTests
         Assert.True(stockMedia.Request.AllowVideos);
         Assert.False(stockMedia.Request.AllowImages);
         Assert.Equal("9:16", stockMedia.Request.Orientation);
-        Assert.Equal(8, stockMedia.Request.TargetDurationSeconds);
+        Assert.Equal(30, stockMedia.Request.MaxResults);
+        Assert.Equal(7.6, stockMedia.Request.TargetDurationSeconds);
+        Assert.Contains(excluded, stockMedia.Request.ExcludedAssets);
         Assert.Equal(source.LocalPath, result.VideoFilePath);
         Assert.Equal(source.ProviderAssetId, result.ExternalJobId);
         Assert.Equal(source, result.SourceAsset);

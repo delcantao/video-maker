@@ -109,11 +109,29 @@ public sealed class AbandonedJobRecoveryTests
         project.Scenes[0].Assets.RemoveAll(
             asset => asset.Type == AssetType.Subtitle);
 
-        var issue = RenderReadiness.FindIssue(project.Scenes);
+        var issue = RenderReadiness.FindIssue(
+            project.Scenes,
+            requireSubtitles: true);
 
         Assert.Equal(
             "Gere novamente a narração da cena 1 para criar a legenda.",
             issue);
+    }
+
+    [Fact]
+    public void RenderReadinessAllowsMissingSubtitleWhenDisabled()
+    {
+        var project = CreateReadyProject(
+            ProjectStatus.WaitingApproval,
+            SceneStatus.VisualReady);
+        project.Scenes[0].Assets.RemoveAll(
+            asset => asset.Type == AssetType.Subtitle);
+
+        var issue = RenderReadiness.FindIssue(
+            project.Scenes,
+            requireSubtitles: false);
+
+        Assert.Null(issue);
     }
 
     [Fact]
@@ -125,12 +143,15 @@ public sealed class AbandonedJobRecoveryTests
         project.Scenes[0].AudioDurationSeconds = 10.5;
         project.Scenes[0].VideoDurationSeconds = 8;
 
-        var issue = RenderReadiness.FindIssue(project.Scenes);
+        var issue = RenderReadiness.FindIssue(
+            project.Scenes,
+            requireSubtitles: false);
 
         Assert.Equal(
             "A cena 1 precisa de ajuste. A narração dura 10.5s, mas o vídeo " +
-            "dura 8.0s. Encurte a narração e gere o áudio novamente ou gere " +
-            "outro visual com duração suficiente.",
+            "dura 8.0s. Gere outro visual para buscar uma duração compatível " +
+            "sem refazer o áudio. Encurte a narração somente se não houver " +
+            "outro visual disponível.",
             issue);
     }
 

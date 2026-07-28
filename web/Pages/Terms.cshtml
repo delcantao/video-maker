@@ -1,0 +1,78 @@
+@page "/termos"
+@attribute [AllowAnonymous]
+@inject IOptions<PublicSiteOptions> SiteOptions
+@{
+    Layout = "_PublicLayout";
+    ViewData["Title"] = "Termos de Uso";
+    ViewData["Description"] = "Condições de uso da aplicação privada AI Video Factory.";
+    ViewData["CanonicalPath"] = "/termos";
+    var site = SiteOptions.Value;
+}
+
+<article class="legal-page">
+    <header class="legal-heading">
+        <span class="eyebrow">CONDIÇÕES DE ACESSO</span>
+        <h1>Termos de Uso</h1>
+        <p>Última atualização: 27 de julho de 2026</p>
+    </header>
+    <section>
+        <h2>1. Natureza do serviço</h2>
+        <p>
+            O @site.ProjectName é uma ferramenta privada de apoio à criação,
+            revisão, renderização e publicação de vídeos. Seu acesso operacional é
+            reservado ao responsável e a pessoas expressamente autorizadas.
+        </p>
+    </section>
+    <section>
+        <h2>2. Responsabilidade editorial</h2>
+        <p>
+            Conteúdo gerado ou sugerido por sistemas automatizados deve ser
+            revisado antes da publicação. O operador é responsável por verificar
+            exatidão, direitos autorais, licenças de mídia, adequação e conformidade
+            com as regras das plataformas de destino.
+        </p>
+    </section>
+    <section>
+        <h2>3. Conta do YouTube</h2>
+        <p>
+            A conexão com o YouTube é voluntária e feita por OAuth. O uso da
+            integração também está sujeito aos
+            <a href="@site.YouTubeTermsUrl" rel="external noopener" target="_blank">Termos de Serviço do YouTube</a>.
+            O operador deve conectar somente contas que esteja autorizado a administrar.
+        </p>
+    </section>
+    <section>
+        <h2>4. Disponibilidade e alterações</h2>
+        <p>
+            O serviço pode ser alterado, interrompido ou atualizado por razões
+            técnicas, de segurança ou de conformidade. Não há garantia de
+            disponibilidade ininterrupta de APIs e provedores externos.
+        </p>
+    </section>
+    <section>
+        <h2>5. Direitos autorais e conteúdo publicado</h2>
+        <p>
+            O operador deve utilizar somente conteúdo próprio, licenciado ou
+            permitido pela legislação aplicável. A propriedade e a responsabilidade
+            por vídeos, textos, imagens, vozes, músicas e demais materiais publicados
+            permanecem com seus respectivos titulares e com o operador que realizou
+            a publicação.
+        </p>
+    </section>
+    <section>
+        <h2>6. Limitação de responsabilidade</h2>
+        <p>
+            Na medida permitida pela legislação aplicável, o responsável pela
+            ferramenta não responde por indisponibilidade de serviços externos,
+            resultados automatizados não revisados ou publicações realizadas em
+            desacordo com estes termos.
+        </p>
+    </section>
+    <section>
+        <h2>7. Contato</h2>
+        <p>
+            Questões sobre estes termos podem ser enviadas para
+            <a href="mailto:@site.SupportEmail">@site.SupportEmail</a>.
+        </p>
+    </section>
+</article>

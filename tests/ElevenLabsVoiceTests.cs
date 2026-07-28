@@ -93,7 +93,8 @@ public sealed class ElevenLabsVoiceTests
                         Provider = "ElevenLabs",
                         ApiKey = "test-only",
                         Model = "eleven_v3",
-                        VoiceId = "voice"
+                        VoiceId = "voice",
+                        Speed = 1.08
                     }
                 }),
                 Options.Create(new WorkerOptions { MaxAttempts = 1 }));
@@ -110,6 +111,13 @@ public sealed class ElevenLabsVoiceTests
             Assert.False(body.RootElement.TryGetProperty(
                 "next_text",
                 out _));
+            Assert.Equal(
+                1.08,
+                body.RootElement
+                    .GetProperty("voice_settings")
+                    .GetProperty("speed")
+                    .GetDouble(),
+                precision: 2);
         }
         finally
         {

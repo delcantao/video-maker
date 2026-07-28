@@ -13,6 +13,7 @@ public sealed class VideoProject
     public string? AspectRatio { get; set; }
     public int? OutputWidth { get; set; }
     public int? OutputHeight { get; set; }
+    public bool BurnSubtitles { get; set; }
     public int? DesiredDurationSeconds { get; set; }
     public int? TargetSceneCount { get; set; }
     public int? MinSceneDurationSeconds { get; set; }
@@ -59,6 +60,8 @@ public sealed class Script
     public string Hook { get; set; } = "";
     public string FullText { get; set; } = "";
     public string Conclusion { get; set; } = "";
+    public string YouTubeDescription { get; set; } = "";
+    public string YouTubeHashtags { get; set; } = "";
     public string Provider { get; set; } = "";
     public string Model { get; set; } = "";
     public VideoProject Project { get; set; } = null!;
@@ -127,6 +130,9 @@ public sealed class YouTubeCredential
     public DateTimeOffset AccessTokenExpiresAt { get; set; }
     public string Scope { get; set; } = "";
     public string TokenType { get; set; } = "Bearer";
+    public string? ChannelId { get; set; }
+    public string? ChannelTitle { get; set; }
+    public string? ChannelThumbnailUrl { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

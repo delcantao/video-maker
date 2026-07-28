@@ -45,6 +45,25 @@ public sealed class ManualContentIdeaTests
     }
 
     [Fact]
+    public async Task ClampsSuggestedDurationToShortSceneCapacity()
+    {
+        await using var db = CreateDb();
+        var normalizer = new StubNormalizer(raw =>
+            Brief(
+                "Como a internet atravessa o oceano?",
+                raw,
+                suggestedDurationSeconds: 60));
+        var service = CreateService(db, normalizer: normalizer);
+
+        await service.CreateAsync(
+            Request("Cabos submarinos"),
+            default);
+
+        var question = await db.Questions.SingleAsync();
+        Assert.Equal(54, question.SuggestedDurationSeconds);
+    }
+
+    [Fact]
     public async Task AppliesDefaultOrSelectedCharacter()
     {
         await using var db = CreateDb();
@@ -199,6 +218,50 @@ public sealed class ManualContentIdeaTests
     }
 
     [Fact]
+    public async Task RetriesIdeaThatWasLeftAnalyzing()
+    {
+        await using var db = CreateDb();
+        var question = new Question
+        {
+            Source = ContentSource.Manual,
+            RawInput = "Como a internet atravessa o oceano?",
+            Text = "Como a internet atravessa o oceano?",
+            NormalizedText = "como a internet atravessa o oceano",
+            Status = QuestionStatus.Analyzing,
+            CharacterId = DefaultCharacters.InaeId
+        };
+        db.Questions.Add(question);
+        await db.SaveChangesAsync();
+        var service = CreateService(db);
+
+        var result = await service.RetryAnalysisAsync(
+            question.Id,
+            default);
+
+        Assert.Equal(QuestionStatus.Approved, result.Status);
+        Assert.NotNull(question.Embedding);
+        Assert.NotNull(question.Cluster);
+    }
+
+    [Fact]
+    public async Task InterruptedAnalysisBecomesRetryableFailure()
+    {
+        await using var db = CreateDb();
+        var service = CreateService(
+            db,
+            normalizer: new ThrowingNormalizer(
+                new OperationCanceledException("request interrupted")));
+
+        var result = await service.CreateAsync(
+            Request("Como funcionam as marés?"),
+            default);
+
+        var question = await db.Questions.SingleAsync();
+        Assert.Equal(QuestionStatus.Failed, result.Status);
+        Assert.Contains("interrompida", question.ProcessingError);
+    }
+
+    [Fact]
     public async Task RejectsInvalidStructuredOpenAiResponse()
     {
         var handler = new StubHttpHandler(
@@ -217,7 +280,8 @@ public sealed class ManualContentIdeaTests
             {
                 Text = new TextProviderOptions { ApiKey = "test-key" }
             }),
-            Options.Create(new ManualContentIdeasOptions()));
+            Options.Create(new ManualContentIdeasOptions()),
+            Options.Create(new ShortsOptions()));
 
         var exception = await Assert.ThrowsAsync<ProviderException>(() =>
             provider.NormalizeAsync(
@@ -225,6 +289,48 @@ public sealed class ManualContentIdeaTests
                 default));
 
         Assert.Contains("briefing inválido", exception.UserMessage);
+    }
+
+    [Fact]
+    public async Task OpenAiBriefUsesConfiguredShortDurationRange()
+    {
+        var handler = new StubHttpHandler(
+            """
+            {
+              "output_text": "{\"normalizedQuestion\":\"Como a internet atravessa o oceano?\",\"provisionalTitle\":\"A internet no fundo do mar\",\"subject\":\"Cabos submarinos\",\"category\":\"Tecnologia\",\"approach\":\"Explicar os cabos de fibra óptica.\",\"hook\":\"A maior parte da internet passa sob o oceano.\",\"mainPoints\":[\"cabos\",\"fibra\"],\"keywords\":[\"internet\"],\"suggestedDurationSeconds\":45,\"complexity\":\"básico\",\"searchTerms\":[\"cabos submarinos\"]}",
+              "usage": { "input_tokens": 30, "output_tokens": 20 }
+            }
+            """);
+        var provider = new OpenAiContentIdeaNormalizationProvider(
+            new HttpClient(handler)
+            {
+                BaseAddress = new Uri("https://api.openai.test/v1/")
+            },
+            Options.Create(new AiProviderOptions
+            {
+                Text = new TextProviderOptions { ApiKey = "test-key" }
+            }),
+            Options.Create(new ManualContentIdeasOptions()),
+            Options.Create(new ShortsOptions
+            {
+                TargetSceneCount = 6,
+                MinSceneDurationSeconds = 5,
+                MaxSceneDurationSeconds = 9
+            }));
+
+        var result = await provider.NormalizeAsync(
+            new ContentIdeaNormalizationRequest("Cabos submarinos"),
+            default);
+
+        Assert.Equal(45, result.Brief.SuggestedDurationSeconds);
+        Assert.Contains(
+            "\"minimum\":30",
+            handler.RequestBody,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "\"maximum\":54",
+            handler.RequestBody,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -278,6 +384,7 @@ public sealed class ManualContentIdeaTests
                 AutoApprove = true,
                 DuplicateSimilarityThreshold = .90
             }),
+            Options.Create(new ShortsOptions()),
             NullLogger<ManualContentIdeaService>.Instance);
 
     private static CreateManualContentIdeaRequest Request(
@@ -297,7 +404,8 @@ public sealed class ManualContentIdeaTests
     private static ContentIdeaNormalizationResult Brief(
         string normalizedQuestion,
         string raw,
-        string approach = "Explicar com um exemplo concreto.") =>
+        string approach = "Explicar com um exemplo concreto.",
+        int suggestedDurationSeconds = 45) =>
         new(
             new ManualContentIdeaBrief
             {
@@ -309,7 +417,7 @@ public sealed class ManualContentIdeaTests
                 Hook = "Há um detalhe que muda a explicação.",
                 MainPoints = ["Conceito", "Causa", "Exemplo"],
                 Keywords = ["ciência", raw],
-                SuggestedDurationSeconds = 45,
+                SuggestedDurationSeconds = suggestedDurationSeconds,
                 Complexity = "básico",
                 SearchTerms = [raw]
             },
@@ -498,15 +606,21 @@ public sealed class ManualContentIdeaTests
 
     private sealed class StubHttpHandler(string json) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(
+        public string? RequestBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            CancellationToken cancellationToken)
+        {
+            RequestBody = await request.Content!.ReadAsStringAsync(
+                cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(
                     json,
                     Encoding.UTF8,
                     "application/json")
-            });
+            };
+        }
     }
 }

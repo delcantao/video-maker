@@ -6,6 +6,15 @@
      hx-get="?handler=Dashboard"
      hx-trigger="every 20s"
      hx-swap="outerHTML">
+    @if (Model.YouTubeAccount is not null)
+    {
+        <partial name="_YouTubeAccountBadge"
+                 model="@(new YouTubeAccountBadgeViewModel(
+                     Model.YouTubeAccount,
+                     "/youtube/oauth/connect",
+                     "Canal dos Shorts"))" />
+    }
+
     @if (!Model.CommentProviderConfigured || !Model.YouTubeConnected)
     {
         <div class="shorts-alert">
@@ -16,7 +25,9 @@
                     Se a conta já estava conectada, reconecte-a para conceder a nova permissão.
                 </span>
             </div>
-            <a class="secondary-button" href="/youtube/oauth/connect">Conectar YouTube</a>
+            <a class="secondary-button" href="/youtube/oauth/connect">
+                @(Model.YouTubeAuthenticated ? "Reconectar YouTube" : "Conectar YouTube")
+            </a>
         </div>
     }
 
@@ -56,12 +67,12 @@
     </div>
 
     <div class="shorts-metrics">
-        <article><span>Comentários</span><strong>@data.Comments</strong><small>@data.PendingComments pendentes · @data.RejectedComments descartados</small></article>
+        <article><span>Comentários</span><strong>@data.Comments</strong><small>@data.PendingComments pendentes · @data.RejectedComments descartados · exige @Model.Options.RequiredHashtag</small></article>
         <article><span>Perguntas</span><strong>@data.Questions</strong><small>@data.Clusters agrupamentos semânticos</small></article>
         <article><span>Vídeos</span><strong>@data.GeneratedVideos</strong><small>@data.PublishedVideos publicados · @data.Errors erros</small></article>
         <article><span>Custo total</span><strong>US$ @data.TotalCost.ToString("0.0000")</strong><small>US$ @data.AverageCost.ToString("0.0000") por vídeo publicado</small></article>
         <article><span>Tempo médio</span><strong>@TimeSpan.FromSeconds(data.AverageProcessingSeconds).ToString(@"hh\:mm\:ss")</strong><small>Da fila até a publicação</small></article>
-        <article><span>Limite diário</span><strong>@Model.Options.MaxVideosPerDay</strong><small>@Model.Options.DesiredDurationSeconds s · @Model.Options.TargetSceneCount cenas · @Model.Options.SimilarityThreshold.ToString("P0") similaridade</small></article>
+        <article><span>Limite diário</span><strong>@Model.Options.MaxVideosPerDay</strong><small>@Model.Options.DesiredDurationSeconds s · @Model.Options.TargetSceneCount cenas · legendas @(Model.Options.BurnSubtitles ? "ativas" : "desativadas") · @Model.Options.SimilarityThreshold.ToString("P0") similaridade</small></article>
     </div>
 
     <div class="shorts-columns">

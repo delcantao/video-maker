@@ -116,6 +116,8 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
             entity.Property(x => x.Title).HasMaxLength(200);
             entity.Property(x => x.Hook).HasMaxLength(2_000);
             entity.Property(x => x.Conclusion).HasMaxLength(2_000);
+            entity.Property(x => x.YouTubeDescription).HasMaxLength(600);
+            entity.Property(x => x.YouTubeHashtags).HasMaxLength(500);
             entity.Property(x => x.Provider).HasMaxLength(80);
             entity.Property(x => x.Model).HasMaxLength(120);
         });
@@ -173,6 +175,9 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
             entity.Property(x => x.ProtectedRefreshToken).HasMaxLength(8_000);
             entity.Property(x => x.Scope).HasMaxLength(1_000);
             entity.Property(x => x.TokenType).HasMaxLength(40);
+            entity.Property(x => x.ChannelId).HasMaxLength(100);
+            entity.Property(x => x.ChannelTitle).HasMaxLength(200);
+            entity.Property(x => x.ChannelThumbnailUrl).HasMaxLength(2_000);
             entity.HasIndex(x => x.UpdatedAt);
         });
 

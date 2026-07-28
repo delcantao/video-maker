@@ -17,7 +17,16 @@ public sealed record StockMediaSearchRequest
     public Guid? ProjectId { get; init; }
     public Guid? SceneId { get; init; }
     public double? TargetDurationSeconds { get; init; }
+    public IReadOnlyCollection<StockMediaAssetIdentity> ExcludedAssets
+    {
+        get;
+        init;
+    } = [];
 }
+
+public sealed record StockMediaAssetIdentity(
+    string Provider,
+    string ProviderAssetId);
 
 public sealed record StockMediaAsset
 {
@@ -62,6 +71,14 @@ public interface IStockMediaService
 {
     Task<StockMediaAsset?> FindMediaAsync(
         StockMediaSearchRequest request,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IStockMediaImageAnimator
+{
+    Task<VideoGenerationResult?> TryAnimateAsync(
+        StockMediaAsset source,
+        VideoGenerationRequest request,
         CancellationToken cancellationToken = default);
 }
 

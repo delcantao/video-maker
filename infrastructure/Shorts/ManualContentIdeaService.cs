@@ -19,12 +19,14 @@ public sealed partial class ManualContentIdeaService(
     ICharacterService characters,
     IShortsAutomationService shorts,
     IOptions<ManualContentIdeasOptions> options,
+    IOptions<ShortsOptions> shortsOptions,
     ILogger<ManualContentIdeaService> logger)
     : IManualContentIdeaService
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
     private readonly ManualContentIdeasOptions _options = options.Value;
+    private readonly ShortsOptions _shortsOptions = shortsOptions.Value;
 
     public async Task<ManualContentIdeaResult> CreateAsync(
         CreateManualContentIdeaRequest request,
@@ -139,6 +141,30 @@ public sealed partial class ManualContentIdeaService(
         question.CharacterId = character.Id;
         question.Priority = priority;
         question.HasDifferentApproach = false;
+        question.Status = QuestionStatus.Analyzing;
+        question.ProcessingError = null;
+        question.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return await AnalyzeAsync(
+            question,
+            alternative: false,
+            cancellationToken);
+    }
+
+    public async Task<ManualContentIdeaResult> RetryAnalysisAsync(
+        Guid questionId,
+        CancellationToken cancellationToken)
+    {
+        var question = await FindEditableAsync(
+            questionId,
+            cancellationToken);
+        if (question.Status is not QuestionStatus.Analyzing and
+            not QuestionStatus.Failed)
+        {
+            throw new InvalidOperationException(
+                "Esta ideia não está aguardando uma nova tentativa de análise.");
+        }
+
         question.Status = QuestionStatus.Analyzing;
         question.ProcessingError = null;
         question.UpdatedAt = DateTimeOffset.UtcNow;
@@ -460,7 +486,20 @@ public sealed partial class ManualContentIdeaService(
         }
         catch (OperationCanceledException)
         {
-            throw;
+            question.Status = QuestionStatus.Failed;
+            question.ProcessingError =
+                "A análise foi interrompida. Tente analisar novamente.";
+            question.NormalizationProcessingMilliseconds =
+                stopwatch.ElapsedMilliseconds;
+            question.UpdatedAt = DateTimeOffset.UtcNow;
+            db.Entry(question).State = EntityState.Modified;
+            await db.SaveChangesAsync(CancellationToken.None);
+            logger.LogWarning(
+                "A análise da ideia manual {QuestionId} foi interrompida.",
+                question.Id);
+            return Result(
+                question,
+                message: question.ProcessingError);
         }
         catch (Exception exception)
         {
@@ -560,7 +599,7 @@ public sealed partial class ManualContentIdeaService(
             70 + PriorityWeight(question.Priority);
     }
 
-    private static void ApplyBrief(
+    private void ApplyBrief(
         Question question,
         ContentIdeaNormalizationResult result)
     {
@@ -578,10 +617,12 @@ public sealed partial class ManualContentIdeaService(
             JsonSerializer.Serialize(brief.Keywords, JsonOptions);
         question.SearchTermsJson =
             JsonSerializer.Serialize(brief.SearchTerms, JsonOptions);
-        question.SuggestedDurationSeconds = Math.Clamp(
+        question.SuggestedDurationSeconds =
+            SceneDurationPlanner.ClampDesiredDuration(
             brief.SuggestedDurationSeconds,
-            20,
-            180);
+            _shortsOptions.TargetSceneCount,
+            _shortsOptions.MinSceneDurationSeconds,
+            _shortsOptions.MaxSceneDurationSeconds);
         question.Complexity = brief.Complexity.Trim();
         question.NormalizationProvider = result.Provider;
         question.NormalizationModel = result.Model;

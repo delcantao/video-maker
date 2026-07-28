@@ -53,6 +53,40 @@ A configuração Fake equivalente é:
 Os Fakes geram WAV e MP4 válidos, além de PNG, SRT e alinhamento JSON. O atraso
 simulado é configurado por `AiProviders__Fake__DelayMilliseconds`.
 
+## Acesso administrativo e área pública
+
+As rotas `/`, `/privacidade`, `/termos` e `/suporte` são públicas. Toda a
+operação existente fica em `/app` e exige Cookie Authentication, inclusive
+APIs, SSE e arquivos gerados em `/media`. A raiz exibida após subir o Compose
+é a apresentação institucional; acesse `/login` para entrar na operação.
+
+Existe somente um administrador, configurado externamente. Gere o hash PBKDF2
+da senha:
+
+```powershell
+dotnet run --project tools/AdminPasswordHash
+```
+
+Preencha no `.env`:
+
+```text
+PublicSite__ProjectName=AI Video Factory
+PublicSite__PublicDomain=http://localhost:8080
+PublicSite__ResponsibleName=PREENCHER
+PublicSite__SupportEmail=PREENCHER
+PublicSite__PostalAddress=PREENCHER
+AdminAuth__Username=admin
+AdminAuth__PasswordHash=pbkdf2-sha256$...
+AdminAuth__RequireSecureCookie=false
+```
+
+`RequireSecureCookie=false` é permitido somente no localhost HTTP. No domínio
+de produção com HTTPS, defina `AdminAuth__RequireSecureCookie=true`. A senha
+em texto puro nunca é salva; somente o hash vai para a configuração.
+
+As configurações públicas e o roteiro para a auditoria OAuth estão em
+[`docs/youtube-api-audit.md`](docs/youtube-api-audit.md).
+
 ## Quantidade e duração das cenas
 
 O planejamento é configurado na seção `SceneGeneration`, presente no
@@ -62,9 +96,12 @@ O planejamento é configurado na seção `SceneGeneration`, presente no
 {
   "SceneGeneration": {
     "DesiredProjectDurationSeconds": 60,
-    "TargetSceneCount": 10,
-    "MinSceneDurationSeconds": 5,
-    "MaxSceneDurationSeconds": 8
+    "TargetSceneCount": 12,
+    "MinSceneDurationSeconds": 3,
+    "MaxSceneDurationSeconds": 6
+  },
+  "ScriptGeneration": {
+    "WordsPerMinute": 165
   }
 }
 ```
@@ -72,7 +109,7 @@ O planejamento é configurado na seção `SceneGeneration`, presente no
 O Fake e a OpenAI geram exatamente `TargetSceneCount` cenas. As durações
 planejadas são distribuídas entre os limites configurados e somam
 `DesiredProjectDurationSeconds`. A combinação precisa ser possível; por
-exemplo, 10 cenas de 5 a 8 segundos aceitam uma duração total entre 50 e 80
+exemplo, 12 cenas de 3 a 6 segundos aceitam uma duração total entre 36 e 72
 segundos. Uma configuração incoerente impede a aplicação de iniciar e informa
 qual campo deve ser corrigido.
 
@@ -80,9 +117,10 @@ Em Docker ou `.env`, use:
 
 ```text
 SceneGeneration__DesiredProjectDurationSeconds=60
-SceneGeneration__TargetSceneCount=10
-SceneGeneration__MinSceneDurationSeconds=5
-SceneGeneration__MaxSceneDurationSeconds=8
+SceneGeneration__TargetSceneCount=12
+SceneGeneration__MinSceneDurationSeconds=3
+SceneGeneration__MaxSceneDurationSeconds=6
+ScriptGeneration__WordsPerMinute=165
 ```
 
 Esses valores controlam o planejamento. Depois que a narração é sintetizada, a
@@ -93,7 +131,7 @@ para as durações aceitas pelo provedor (4, 6 ou 8 segundos).
 ## Transições e movimento visual
 
 O render final usa uma transição real entre as cenas, sem sobrepor as
-narrações. O padrão é um `fade` de 0,6 segundo. Imagens estáticas recebem um
+narrações. O padrão é um `fade` de 0,25 segundo. Imagens estáticas recebem um
 zoom suave alternado de aproximação e afastamento; a primeira cena entra com
 fade-in e a última termina com fade-out.
 
@@ -103,7 +141,7 @@ fade-in e a última termina com fade-out.
     "Transition": {
       "Enabled": true,
       "Type": "fade",
-      "DurationSeconds": 0.6
+      "DurationSeconds": 0.25
     },
     "ImageMotion": {
       "Enabled": true,
@@ -118,7 +156,7 @@ Em Docker ou `.env`:
 ```text
 Ffmpeg__Transition__Enabled=true
 Ffmpeg__Transition__Type=fade
-Ffmpeg__Transition__DurationSeconds=0.6
+Ffmpeg__Transition__DurationSeconds=0.25
 Ffmpeg__ImageMotion__Enabled=true
 Ffmpeg__ImageMotion__ZoomPercent=4
 ```
@@ -126,6 +164,33 @@ Ffmpeg__ImageMotion__ZoomPercent=4
 Também estão disponíveis `fadeblack`, `fadewhite`, `dissolve`, `smoothleft`,
 `smoothright`, `smoothup` e `smoothdown`. A duração aceita vai até 2 segundos
 e é automaticamente reduzida quando houver uma cena muito curta.
+
+## Vinheta dos Shorts
+
+Todo projeto do tipo `YouTubeShort` recebe automaticamente uma introdução
+vertical de dois segundos antes da primeira cena. O arquivo-base fica em
+`assets/video/shorts/intro-2s.mp4`; durante a explosão, o FFmpeg compõe
+“Inaê Responde” com a mesma fonte definida em `Thumbnail:FontPath`, além do
+mesmo contorno escuro usado nas thumbnails. O áudio curto da vinheta é
+preservado e a narração começa depois dela.
+
+Vídeos padrão não recebem essa introdução. Os dois segundos são acrescentados
+somente ao MP4 final e não entram no cálculo das seis cenas do Short.
+
+```text
+Ffmpeg__ShortsIntro__Enabled=true
+Ffmpeg__ShortsIntro__FilePath=video/shorts/intro-2s.mp4
+Ffmpeg__ShortsIntro__Text=Inaê Responde
+Ffmpeg__ShortsIntro__DurationSeconds=2
+Ffmpeg__ShortsIntro__TextStartSeconds=0.1
+Ffmpeg__ShortsIntro__TextFadeInSeconds=0.3
+Ffmpeg__ShortsIntro__TextFadeOutSeconds=0.25
+Ffmpeg__ShortsIntro__AudioVolume=0.8
+```
+
+Para desativá-la temporariamente, use
+`Ffmpeg__ShortsIntro__Enabled=false`. O MP4 e a fonte são empacotados na
+publicação do worker.
 
 ## Música de fundo
 
@@ -175,10 +240,11 @@ Para desativar a música, use
 
 O fluxo completo gera uma thumbnail 1280×720 depois do roteiro e das cenas:
 
-1. `IThumbnailBriefGenerationService` cria uma pergunta curta e seleciona
-   palavras para destaque, sem usar o provedor principal do roteiro;
+1. a mesma resposta estruturada do roteiro cria o título definitivo e o salva
+   em `Script.Title`;
 2. `IThumbnailBackgroundGenerationService` gera somente o fundo;
-3. `ThumbnailComposer` redimensiona o fundo e aplica a pergunta localmente;
+3. o serviço seleciona localmente as palavras de destaque e
+   `ThumbnailComposer` redimensiona o fundo e aplica o título;
 4. o PNG final e o fundo sem texto são salvos na pasta do projeto.
 
 O provedor inicial usa a Image API da OpenAI com `gpt-image-2`. O texto é
@@ -200,11 +266,6 @@ automático, margens seguras, contorno, sombra e palavras destacadas.
     "TextColor": "#FFFFFF",
     "HighlightColor": "#FFD54A",
     "OutlineColor": "#090A0F",
-    "Text": {
-      "Provider": "OpenAI",
-      "Model": "gpt-5-nano",
-      "ApiKey": ""
-    },
     "Background": {
       "Provider": "OpenAI",
       "Model": "gpt-image-2",
@@ -215,20 +276,20 @@ automático, margens seguras, contorno, sombra e palavras destacadas.
 }
 ```
 
-O texto da thumbnail usa por padrão o provedor OpenAI com `gpt-5-nano`,
-independentemente do modelo escolhido em `AiProviders:Text`. Tanto
-`Thumbnail:Text:ApiKey` quanto `Thumbnail:Background:ApiKey`, quando vazios,
-reutilizam `AiProviders:Text:ApiKey`. Para substituir a fonte, informe o caminho absoluto
-ou relativo ao diretório publicado de qualquer `.ttf` ou `.otf`. A fonte padrão
-é Bebas Neue, distribuída sob SIL Open Font License em `assets/fonts`.
+O título é gerado pelo provider principal, junto com o roteiro, e reutilizado
+sem uma segunda chamada de texto quando a thumbnail é criada novamente.
+`Thumbnail:Background:ApiKey`, quando vazia, reutiliza
+`AiProviders:Text:ApiKey`. Para substituir a fonte, informe o caminho absoluto
+ou relativo ao diretório publicado de qualquer `.ttf` ou `.otf`. A fonte
+padrão é Bebas Neue, distribuída sob SIL Open Font License em `assets/fonts`.
 
-Use `Thumbnail__Text__Provider=Fake` e
-`Thumbnail__Background__Provider=Fake` para testes sem chamadas externas.
+Use `Thumbnail__Background__Provider=Fake` para testar o fundo sem chamadas
+externas. A geração Fake do roteiro também fornece um título persistido.
 
 Além da saída 16:9 do YouTube, a tela do projeto permite gerar sob demanda uma
-capa 4:5 para o feed do Instagram. Ela usa o mesmo briefing, provedor e
-compositor, mas é salva separadamente em 1080×1350 e não substitui a thumbnail
-do vídeo:
+capa 4:5 para o feed do Instagram. Ela reutiliza o mesmo título, provider de
+fundo e compositor, mas é salva separadamente em 1080×1350 e não substitui a
+thumbnail do vídeo:
 
 ```text
 Thumbnail__InstagramWidth=1080
@@ -263,14 +324,25 @@ YouTube__Enabled=true
 YouTube__ClientId=...
 YouTube__ClientSecret=...
 YouTube__RedirectUri=http://localhost:8080/youtube/oauth/callback
-YouTube__PrivacyStatus=private
+YouTube__PrivacyStatus=public
+YouTube__ContainsSyntheticMedia=true
 YouTube__CategoryId=27
 ```
 
 Para produção, use HTTPS e troque o Redirect URI tanto no Google Cloud quanto
-na configuração da aplicação. São solicitados os escopos `youtube.upload` e
-`youtube.readonly`. A visibilidade padrão é `private`; altere conscientemente
-para `unlisted` ou `public` se desejar.
+na configuração da aplicação. São solicitados os escopos `youtube.upload`,
+`youtube.readonly` e `youtube.force-ssl`. A visibilidade padrão é `public` e o
+upload declara `status.containsSyntheticMedia=true`, exibindo ao YouTube que o
+vídeo contém conteúdo sintético. Projetos da YouTube Data API criados depois de
+28 de julho de 2020 e ainda não auditados pelo Google podem ter todo upload
+forçado para privado mesmo quando a aplicação envia `public`.
+
+A resposta estruturada que cria o roteiro também gera uma descrição de uma ou
+duas frases e de três a cinco hashtags relacionadas ao assunto, sem uma chamada
+adicional. A publicação acrescenta `#InaêResponde`, `#Shorts` quando aplicável e
+termina sempre com a chamada fixa do canal. Para roteiros antigos, o gancho e o
+título são usados como fallback; o texto completo do roteiro não é mais copiado
+para a descrição.
 
 Os tokens OAuth nunca são gravados em texto puro. Eles ficam protegidos no
 PostgreSQL, e as chaves de proteção ficam no volume compartilhado em
@@ -289,6 +361,20 @@ O PostgreSQL usa `pgvector`; por isso o Compose utiliza a imagem
 atualizar esta versão, conecte novamente o YouTube uma vez para conceder também
 o escopo de leitura `youtube.readonly`.
 
+A deduplicação é executada no PostgreSQL com distância de cosseno (`<=>`), sem
+carregar todos os embeddings na aplicação. Se um comentário falhar durante a
+análise, o erro é limitado ao tamanho aceito pelo banco e as demais etapas do
+ciclo continuam. Comentários ainda em `Imported` são retomados ao executar o
+ciclo novamente.
+
+Por padrão, somente comentários que contêm `#InaêResponde` são elegíveis. A
+hashtag é preservada no comentário original para auditoria, mas removida antes
+do embedding, agrupamento e geração do roteiro. Perguntas vagas que dependem do
+contexto visual, como “Será que é IA?”, também são descartadas; a pergunta deve
+nomear claramente o assunto. A comparação ignora maiúsculas, minúsculas e
+acentos, portanto `#inaeresponde` também é aceito. O CTA dos Shorts informa a
+hashtag configurada.
+
 Configuração mínima:
 
 ```dotenv
@@ -299,10 +385,13 @@ Shorts__PipelinePollIntervalSeconds=5
 Shorts__MaxVideosPerDay=6
 Shorts__SimilarityThreshold=0.90
 Shorts__MinimumLikes=0
+Shorts__MinimumCommentLength=12
+Shorts__RequiredHashtag=#InaêResponde
 Shorts__DesiredDurationSeconds=45
 Shorts__TargetSceneCount=6
 Shorts__MinSceneDurationSeconds=5
 Shorts__MaxSceneDurationSeconds=9
+Shorts__BurnSubtitles=false
 Shorts__TextModel=gpt-5-nano
 Shorts__VoiceModel=eleven_v3
 Shorts__VideoModel=stock-video
@@ -364,11 +453,15 @@ AiProviders__Speech__Model=eleven_v3
 AiProviders__Speech__ApiKey=...
 AiProviders__Speech__VoiceId=...
 AiProviders__Speech__LanguageCode=pt
+AiProviders__Speech__Speed=1.08
 ```
 
 A voz deve ser criada ou escolhida manualmente no ElevenLabs; informe seu
 `VoiceId`. Se `eleven_v3` não estiver disponível na conta, altere apenas
 `AiProviders__Speech__Model`, por exemplo para `eleven_multilingual_v2`.
+`AiProviders__Speech__Speed` aceita valores de `0.7` a `1.2`; o perfil de
+cadência rápida usa `1.08`, que acelera a voz sem aplicar pós-processamento no
+áudio.
 
 O sistema usa a rota HTTP com timestamps, salva um áudio por cena e grava o
 alinhamento bruto em `alignment.json`. Clonagem de voz não faz parte da
@@ -420,7 +513,7 @@ no repositório.
 Quando `AiProviders__Video__Provider=GoogleVeo`, o Veo é usado somente em cenas
 `ai_video`. Durações são normalizadas para 4, 6 ou 8 segundos. O worker inicia
 a operação, consulta o status e baixa o MP4; o navegador apenas acompanha o
-estado pelo HTMX.
+estado por SSE e atualiza a partial pelo HTMX.
 
 ### Vidu Q2
 
@@ -445,10 +538,12 @@ PNG, JPEG ou WebP local em Base64. A duração é limitada ao intervalo suportad
 de 1 a 10 segundos. Áudio e BGM do Vidu ficam desativados porque a pipeline já
 aplica narração e música separadamente.
 
-A chave somente é obrigatória quando `ViduQ2` for o provedor ativo. Até ela ser
-configurada, mantenha `AiProviders__Video__Provider=StockMedia` ou `Fake`.
-Nunca coloque a chave em `appsettings.json` ou no repositório; preencha apenas
-o `.env` local ou o gerenciador de segredos do ambiente.
+A chave é obrigatória quando `ViduQ2` for o provedor principal. Quando o
+provider principal permanece `StockMedia`, a mesma chave habilita apenas a
+animação opcional das imagens de fallback descrita abaixo. Sem a chave, o
+projeto inicia normalmente e conserva essas imagens estáticas. Nunca coloque a
+chave em `appsettings.json` ou no repositório; preencha apenas o `.env` local ou
+o gerenciador de segredos do ambiente.
 
 ## Banco de mídia — Pexels e Pixabay
 
@@ -485,16 +580,42 @@ StockMedia__Mode=Real
 StockMedia__DownloadAssets=true
 StockMedia__PreferredMediaType=Video
 StockMedia__FallbackToImage=true
+StockMedia__ImageFallbackAnimation__Enabled=true
+StockMedia__ImageFallbackAnimation__Provider=ViduQ2
 StockMedia__CacheMinutes=1440
+
+AiProviders__Video__Provider=StockMedia
+AiProviders__Video__ImageToVideoModel=viduq2-turbo
+AiProviders__Video__ApiKey=...
 
 Pexels__ApiKey=...
 Pixabay__ApiKey=...
 ```
 
+Com essa combinação, stock video continua prioritário. Quando Pexels e Pixabay
+não encontram um vídeo compatível e entregam uma imagem, o worker envia essa
+imagem ao Vidu Q2 como primeiro frame e solicita um MP4 com a duração aproximada
+da narração. Imagens reais usadas em cenas `ai_image` também são animadas. O
+Vidu não é chamado se a cena já recebeu um vídeo real, nem para os tipos
+`diagram` e `title`, que permanecem estáticos para preservar legibilidade.
+
+Se a chave estiver vazia, a narração passar de dez segundos ou o Vidu falhar, a
+imagem permanece como fallback e recebe o zoom suave normal do FFmpeg. O asset
+animado mantém provider/modelo/task do Vidu, mas a atribuição, licença e
+identificador da imagem original continuam em `source.json`; por isso a mesma
+imagem também é evitada ao regenerar o visual.
+
 Crie as chaves nas páginas oficiais da
 [API do Pexels](https://www.pexels.com/api/) e da
 [API do Pixabay](https://pixabay.com/api/docs/). O cache padrão é de 24 horas,
 como solicitado pelos termos da API do Pixabay.
+
+Ao clicar em **Visual** novamente, o asset atualmente usado pela cena é
+excluído da seleção, inclusive quando a lista veio do cache. Para vídeo, a busca
+avalia até 30 resultados, descarta candidatos curtos demais para o áudio e
+escolhe a duração válida mais próxima. Se o Pexels não tiver um vídeo
+compatível, o Pixabay é consultado. Assim, corrigir `NeedsReview` normalmente
+não exige gerar a voz novamente.
 
 A prioridade é configurável:
 
@@ -555,6 +676,7 @@ AiProviders__Speech__ApiKey
 AiProviders__Speech__VoiceId
 AiProviders__Speech__LanguageCode
 AiProviders__Speech__OutputFormat
+AiProviders__Speech__Speed
 
 AiProviders__Video__Provider
 AiProviders__Video__Model
@@ -574,15 +696,13 @@ SceneGeneration__DesiredProjectDurationSeconds
 SceneGeneration__TargetSceneCount
 SceneGeneration__MinSceneDurationSeconds
 SceneGeneration__MaxSceneDurationSeconds
+ScriptGeneration__WordsPerMinute
 
 Thumbnail__Enabled
 Thumbnail__Width
 Thumbnail__Height
 Thumbnail__FontPath
 Thumbnail__MaxLines
-Thumbnail__Text__Provider
-Thumbnail__Text__Model
-Thumbnail__Text__ApiKey
 Thumbnail__Background__Provider
 Thumbnail__Background__Model
 Thumbnail__Background__ApiKey
@@ -597,6 +717,7 @@ YouTube__ClientId
 YouTube__ClientSecret
 YouTube__RedirectUri
 YouTube__PrivacyStatus
+YouTube__ContainsSyntheticMedia
 YouTube__CategoryId
 
 Ffmpeg__Transition__Enabled
@@ -604,6 +725,14 @@ Ffmpeg__Transition__Type
 Ffmpeg__Transition__DurationSeconds
 Ffmpeg__ImageMotion__Enabled
 Ffmpeg__ImageMotion__ZoomPercent
+Ffmpeg__ShortsIntro__Enabled
+Ffmpeg__ShortsIntro__FilePath
+Ffmpeg__ShortsIntro__Text
+Ffmpeg__ShortsIntro__DurationSeconds
+Ffmpeg__ShortsIntro__TextStartSeconds
+Ffmpeg__ShortsIntro__TextFadeInSeconds
+Ffmpeg__ShortsIntro__TextFadeOutSeconds
+Ffmpeg__ShortsIntro__AudioVolume
 Ffmpeg__BackgroundMusic__Enabled
 Ffmpeg__BackgroundMusic__Source
 Ffmpeg__BackgroundMusic__FilePath
@@ -616,6 +745,8 @@ StockMedia__Mode
 StockMedia__DownloadAssets
 StockMedia__PreferredMediaType
 StockMedia__FallbackToImage
+StockMedia__ImageFallbackAnimation__Enabled
+StockMedia__ImageFallbackAnimation__Provider
 StockMedia__CacheMinutes
 StockMedia__MaxDownloadBytes
 StockMedia__Providers__0__Name
@@ -641,7 +772,8 @@ com uma mensagem segura se faltar uma configuração obrigatória.
 
 1. `POST /projects` salva a pergunta e agenda `GenerateDraft`.
 2. O worker cria roteiro, cenas, áudio, alinhamento, SRT e visuais.
-3. A tela permite editar cada cena e acompanha os jobs por polling HTMX.
+3. A tela permite editar cada cena e acompanha os jobs por SSE; HTMX busca a
+   partial quando uma mudança é confirmada.
 4. Regenerar áudio substitui somente narração, alinhamento e legenda.
 5. Regenerar vídeo substitui somente o visual e mantém o áudio.
 6. `POST /projects/{id}/render` agenda a composição final no FFmpeg.
@@ -769,8 +901,9 @@ infrastructure/
     StockMedia/                Pexels, Pixabay, Fake, cache, seleção e download
     Text/                      Fake e OpenAI
     Video/                     Fake, Google Veo, Vidu Q2 e duração
+  Realtime/                    LISTEN/NOTIFY e distribuição de eventos do projeto
   Storage/                     armazenamento local seguro
-web/                            APIs, Razor Pages, HTMX e CSS
+web/                            APIs, Razor Pages, HTMX, SSE e CSS
 workers/                        consumidor da fila persistida
 tests/                          testes de seleção, Fakes e pipeline
 
@@ -853,4 +986,5 @@ as cobranças e quotas.
 - a aplicação ainda não possui autenticação geral de usuários; o endpoint de
   custos segue o mesmo controle de acesso local dos demais endpoints;
 - imagens reais, clonagem de voz na UI, WebSocket, SignalR e storage R2/S3 não
-  fazem parte desta etapa.
+  fazem parte desta etapa; SSE já atende a atualização unidirecional do
+  workspace.

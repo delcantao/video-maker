@@ -1,0 +1,111 @@
+@page "/privacidade"
+@attribute [AllowAnonymous]
+@inject IOptions<PublicSiteOptions> SiteOptions
+@{
+    Layout = "_PublicLayout";
+    ViewData["Title"] = "Política de Privacidade";
+    ViewData["Description"] = "Como o AI Video Factory trata dados, autorizações OAuth e informações obtidas por meio da YouTube Data API.";
+    ViewData["CanonicalPath"] = "/privacidade";
+    var site = SiteOptions.Value;
+}
+
+<article class="legal-page">
+    <header class="legal-heading">
+        <span class="eyebrow">TRANSPARÊNCIA E DADOS</span>
+        <h1>Política de Privacidade</h1>
+        <p>Última atualização: 27 de julho de 2026</p>
+    </header>
+
+    <div class="legal-summary">
+        <strong>Em resumo</strong>
+        <p>
+            Esta é uma aplicação privada. Os dados obtidos do YouTube são usados
+            somente para operar o canal autorizado e não são vendidos nem usados
+            para publicidade.
+        </p>
+    </div>
+
+    <section>
+        <h2>1. Responsável e contato</h2>
+        <p>
+            O @site.ProjectName é operado por <strong>@site.ResponsibleName</strong>.
+            Dúvidas, solicitações de acesso ou exclusão podem ser enviadas para
+            <a href="mailto:@site.SupportEmail">@site.SupportEmail</a>.
+            Endereço do responsável: @site.PostalAddress.
+        </p>
+    </section>
+    <section>
+        <h2>2. Uso dos serviços de API do YouTube</h2>
+        <p>
+            A aplicação usa os Serviços de API do YouTube e, ao utilizá-la, o
+            responsável também concorda com os
+            <a href="@site.YouTubeTermsUrl" rel="external noopener" target="_blank">Termos de Serviço do YouTube</a>
+            e com a
+            <a href="@site.GooglePrivacyUrl" rel="external noopener" target="_blank">Política de Privacidade do Google</a>.
+        </p>
+        <p>Com autorização OAuth da conta Google, a aplicação pode:</p>
+        <ul>
+            <li>identificar o canal conectado e exibir seu nome, identificador e imagem;</li>
+            <li>consultar comentários públicos do canal para selecionar perguntas quando a automação estiver habilitada;</li>
+            <li>enviar vídeos, Shorts, títulos, descrições, hashtags ou tags, categoria, visibilidade e indicação de conteúdo sintético;</li>
+            <li>definir a thumbnail de um vídeo enviado.</li>
+        </ul>
+        <p>
+            A aplicação não solicita nem armazena a senha da conta Google ou do YouTube.
+        </p>
+    </section>
+    <section>
+        <h2>3. Dados tratados e finalidade</h2>
+        <p>
+            São tratados os tokens OAuth de acesso e atualização, os dados básicos
+            do canal conectado, comentários importados e identificadores dos vídeos
+            publicados. Esses dados são necessários para autenticar as chamadas,
+            evitar respostas duplicadas, acompanhar o fluxo editorial e concluir
+            as publicações solicitadas pelo administrador.
+        </p>
+        <p>
+            Tokens OAuth são protegidos por criptografia da camada de proteção de
+            dados da aplicação antes da persistência. Credenciais, tokens e senhas
+            não devem ser registrados em logs.
+        </p>
+    </section>
+    <section>
+        <h2>4. Compartilhamento e publicidade</h2>
+        <p>
+            Os dados da API do YouTube não são vendidos, alugados, compartilhados
+            com redes de publicidade nem usados para criar perfis publicitários.
+            Eles são enviados somente ao Google/YouTube para executar as operações
+            autorizadas e aos provedores técnicos necessários ao funcionamento do
+            fluxo, conforme a configuração privada da aplicação.
+        </p>
+    </section>
+    <section>
+        <h2>5. Retenção e exclusão</h2>
+        <p>
+            A autorização e os dados operacionais são mantidos enquanto forem
+            necessários para o canal conectado ou até a revogação. O responsável
+            pode solicitar a remoção dos tokens, dados do canal e comentários
+            importados pelo e-mail de suporte. A solicitação será atendida tão logo
+            seja tecnicamente possível, observadas obrigações legais aplicáveis.
+        </p>
+    </section>
+    <section>
+        <h2>6. Revogação do acesso</h2>
+        <p>
+            O acesso pode ser revogado a qualquer momento na página de
+            <a href="@site.GooglePermissionsUrl" rel="external noopener" target="_blank">permissões da Conta Google</a>.
+            Após a revogação, a aplicação deixa de conseguir acessar ou publicar
+            no canal até que uma nova autorização seja concedida.
+        </p>
+    </section>
+    <section>
+        <h2>7. Segurança e alterações</h2>
+        <p>
+            São adotados controles compatíveis com uma aplicação privada, incluindo
+            autenticação administrativa, proteção contra falsificação de requisição,
+            cookies de sessão protegidos e restrição das páginas operacionais.
+            Esta política pode ser atualizada para refletir mudanças técnicas ou
+            regulatórias; a data no início identifica a versão vigente.
+        </p>
+    </section>
+</article>

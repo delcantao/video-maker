@@ -12,6 +12,7 @@ x-ai-environment: &ai-environment
   AiProviders__Speech__SimilarityBoost: ${AiProviders__Speech__SimilarityBoost:-0.8}
   AiProviders__Speech__Style: ${AiProviders__Speech__Style:-0.2}
   AiProviders__Speech__SpeakerBoost: ${AiProviders__Speech__SpeakerBoost:-true}
+  AiProviders__Speech__Speed: ${AiProviders__Speech__Speed:-1.08}
   AiProviders__Video__Provider: ${AiProviders__Video__Provider:-StockMedia}
   AiProviders__Video__Model: ${AiProviders__Video__Model:-veo-3.1-generate-001}
   AiProviders__Video__ApiKey: ${AiProviders__Video__ApiKey:-}
@@ -27,9 +28,10 @@ x-ai-environment: &ai-environment
   AiProviders__Image__Provider: ${AiProviders__Image__Provider:-StockMedia}
   AiProviders__Fake__DelayMilliseconds: ${AiProviders__Fake__DelayMilliseconds:-500}
   SceneGeneration__DesiredProjectDurationSeconds: ${SceneGeneration__DesiredProjectDurationSeconds:-60}
-  SceneGeneration__TargetSceneCount: ${SceneGeneration__TargetSceneCount:-10}
-  SceneGeneration__MinSceneDurationSeconds: ${SceneGeneration__MinSceneDurationSeconds:-5}
-  SceneGeneration__MaxSceneDurationSeconds: ${SceneGeneration__MaxSceneDurationSeconds:-8}
+  SceneGeneration__TargetSceneCount: ${SceneGeneration__TargetSceneCount:-12}
+  SceneGeneration__MinSceneDurationSeconds: ${SceneGeneration__MinSceneDurationSeconds:-3}
+  SceneGeneration__MaxSceneDurationSeconds: ${SceneGeneration__MaxSceneDurationSeconds:-6}
+  ScriptGeneration__WordsPerMinute: ${ScriptGeneration__WordsPerMinute:-165}
   Thumbnail__Enabled: ${Thumbnail__Enabled:-true}
   Thumbnail__Width: ${Thumbnail__Width:-1280}
   Thumbnail__Height: ${Thumbnail__Height:-720}
@@ -39,9 +41,6 @@ x-ai-environment: &ai-environment
   Thumbnail__InstagramGenerationHeight: ${Thumbnail__InstagramGenerationHeight:-1360}
   Thumbnail__FontPath: ${Thumbnail__FontPath:-fonts/bebas-neue/BebasNeue-Regular.ttf}
   Thumbnail__MaxLines: ${Thumbnail__MaxLines:-4}
-  Thumbnail__Text__Provider: ${Thumbnail__Text__Provider:-OpenAI}
-  Thumbnail__Text__Model: ${Thumbnail__Text__Model:-gpt-5-nano}
-  Thumbnail__Text__ApiKey: ${Thumbnail__Text__ApiKey:-}
   Thumbnail__Background__Provider: ${Thumbnail__Background__Provider:-OpenAI}
   Thumbnail__Background__Model: ${Thumbnail__Background__Model:-gpt-image-2}
   Thumbnail__Background__ApiKey: ${Thumbnail__Background__ApiKey:-}
@@ -50,7 +49,8 @@ x-ai-environment: &ai-environment
   YouTube__ClientId: ${YouTube__ClientId:-}
   YouTube__ClientSecret: ${YouTube__ClientSecret:-}
   YouTube__RedirectUri: ${YouTube__RedirectUri:-http://localhost:8080/youtube/oauth/callback}
-  YouTube__PrivacyStatus: ${YouTube__PrivacyStatus:-private}
+  YouTube__PrivacyStatus: ${YouTube__PrivacyStatus:-public}
+  YouTube__ContainsSyntheticMedia: ${YouTube__ContainsSyntheticMedia:-true}
   YouTube__CategoryId: ${YouTube__CategoryId:-27}
   Shorts__Enabled: ${Shorts__Enabled:-false}
   Shorts__AutoPublish: ${Shorts__AutoPublish:-true}
@@ -60,6 +60,7 @@ x-ai-environment: &ai-environment
   Shorts__SimilarityThreshold: ${Shorts__SimilarityThreshold:-0.90}
   Shorts__MinimumLikes: ${Shorts__MinimumLikes:-0}
   Shorts__MinimumCommentLength: ${Shorts__MinimumCommentLength:-12}
+  Shorts__RequiredHashtag: "${Shorts__RequiredHashtag:-#InaêResponde}"
   Shorts__MaxCommentPagesPerImport: ${Shorts__MaxCommentPagesPerImport:-5}
   Shorts__DesiredDurationSeconds: ${Shorts__DesiredDurationSeconds:-45}
   Shorts__TargetSceneCount: ${Shorts__TargetSceneCount:-6}
@@ -85,9 +86,17 @@ x-ai-environment: &ai-environment
   ManualContentIdeas__Model: ${ManualContentIdeas__Model:-gpt-5-nano}
   Ffmpeg__Transition__Enabled: ${Ffmpeg__Transition__Enabled:-true}
   Ffmpeg__Transition__Type: ${Ffmpeg__Transition__Type:-fade}
-  Ffmpeg__Transition__DurationSeconds: ${Ffmpeg__Transition__DurationSeconds:-0.6}
+  Ffmpeg__Transition__DurationSeconds: ${Ffmpeg__Transition__DurationSeconds:-0.25}
   Ffmpeg__ImageMotion__Enabled: ${Ffmpeg__ImageMotion__Enabled:-true}
   Ffmpeg__ImageMotion__ZoomPercent: ${Ffmpeg__ImageMotion__ZoomPercent:-4}
+  Ffmpeg__ShortsIntro__Enabled: ${Ffmpeg__ShortsIntro__Enabled:-true}
+  Ffmpeg__ShortsIntro__FilePath: ${Ffmpeg__ShortsIntro__FilePath:-video/shorts/intro-2s.mp4}
+  Ffmpeg__ShortsIntro__Text: "${Ffmpeg__ShortsIntro__Text:-Inaê Responde}"
+  Ffmpeg__ShortsIntro__DurationSeconds: ${Ffmpeg__ShortsIntro__DurationSeconds:-2}
+  Ffmpeg__ShortsIntro__TextStartSeconds: ${Ffmpeg__ShortsIntro__TextStartSeconds:-0.1}
+  Ffmpeg__ShortsIntro__TextFadeInSeconds: ${Ffmpeg__ShortsIntro__TextFadeInSeconds:-0.3}
+  Ffmpeg__ShortsIntro__TextFadeOutSeconds: ${Ffmpeg__ShortsIntro__TextFadeOutSeconds:-0.25}
+  Ffmpeg__ShortsIntro__AudioVolume: ${Ffmpeg__ShortsIntro__AudioVolume:-0.8}
   Ffmpeg__BackgroundMusic__Enabled: ${Ffmpeg__BackgroundMusic__Enabled:-true}
   Ffmpeg__BackgroundMusic__Source: ${Ffmpeg__BackgroundMusic__Source:-Playlist}
   Ffmpeg__BackgroundMusic__FilePath: ${Ffmpeg__BackgroundMusic__FilePath:-}
@@ -98,6 +107,8 @@ x-ai-environment: &ai-environment
   StockMedia__DownloadAssets: ${StockMedia__DownloadAssets:-true}
   StockMedia__PreferredMediaType: ${StockMedia__PreferredMediaType:-Video}
   StockMedia__FallbackToImage: ${StockMedia__FallbackToImage:-true}
+  StockMedia__ImageFallbackAnimation__Enabled: ${StockMedia__ImageFallbackAnimation__Enabled:-true}
+  StockMedia__ImageFallbackAnimation__Provider: ${StockMedia__ImageFallbackAnimation__Provider:-ViduQ2}
   StockMedia__CacheMinutes: ${StockMedia__CacheMinutes:-1440}
   StockMedia__MaxDownloadBytes: ${StockMedia__MaxDownloadBytes:-104857600}
   StockMedia__Providers__0__Name: ${StockMedia__Providers__0__Name:-Pexels}
@@ -139,6 +150,18 @@ services:
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__Default: Host=db;Port=5432;Database=videomaker;Username=videomaker;Password=videomaker
       AssetStorage__RootPath: /app/data/assets
+      PublicSite__ProjectName: "${PublicSite__ProjectName:-AI Video Factory}"
+      PublicSite__PublicDomain: "${PublicSite__PublicDomain:-http://localhost:8080}"
+      PublicSite__ResponsibleName: "${PublicSite__ResponsibleName:-PREENCHER: responsável pela aplicação}"
+      PublicSite__SupportEmail: "${PublicSite__SupportEmail:-suporte@example.com}"
+      PublicSite__PostalAddress: "${PublicSite__PostalAddress:-PREENCHER: endereço do responsável}"
+      PublicSite__YouTubeTermsUrl: "${PublicSite__YouTubeTermsUrl:-https://www.youtube.com/t/terms}"
+      PublicSite__GooglePrivacyUrl: "${PublicSite__GooglePrivacyUrl:-https://policies.google.com/privacy}"
+      PublicSite__GooglePermissionsUrl: "${PublicSite__GooglePermissionsUrl:-https://myaccount.google.com/permissions}"
+      AdminAuth__Username: "${AdminAuth__Username:-admin}"
+      AdminAuth__PasswordHash: "${AdminAuth__PasswordHash:-}"
+      AdminAuth__RequireSecureCookie: "${AdminAuth__RequireSecureCookie:-false}"
+      AdminAuth__SessionHours: "${AdminAuth__SessionHours:-8}"
     depends_on:
       db:
         condition: service_healthy

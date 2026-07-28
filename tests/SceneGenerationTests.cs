@@ -30,7 +30,7 @@ public sealed class SceneGenerationTests
             }),
             Options.Create(new WorkerOptions { MaxAttempts = 1 }));
 
-        await service.GenerateScriptAsync(
+        var generated = await service.GenerateScriptAsync(
             new ScriptGenerationRequest
             {
                 OriginalQuestion = "Como funciona?",
@@ -47,6 +47,12 @@ public sealed class SceneGenerationTests
         Assert.Contains("[REGRAS GERAIS DE QUALIDADE]", systemPrompt);
         Assert.Contains("[ESTRUTURA NARRATIVA]", systemPrompt);
         Assert.Contains(
+            "[TÍTULO DO VÍDEO E DA THUMBNAIL]",
+            systemPrompt);
+        Assert.Contains(
+            "Condense a ideia mais interessante do roteiro",
+            systemPrompt);
+        Assert.Contains(
             "[IDENTIDADE E COMPORTAMENTO DO PERSONAGEM]",
             systemPrompt);
         Assert.Contains("IDENTIDADE-ÚNICA", systemPrompt);
@@ -54,6 +60,29 @@ public sealed class SceneGenerationTests
             "[RESTRIÇÕES DE FACTUALIDADE, LINGUAGEM E FORMATO]",
             systemPrompt);
         Assert.Contains("[DADOS DA SOLICITAÇÃO DO USUÁRIO]", userPrompt);
+        Assert.Contains(
+            "sem uma segunda geração de texto",
+            userPrompt);
+        Assert.Contains("Quantidade aproximada: 165 palavras", userPrompt);
+        Assert.Contains("Introdução: 5% a 10%", userPrompt);
+        Assert.Contains("gancho, ter no máximo 14 palavras", systemPrompt);
+        Assert.Contains("frases de 8 a 16 palavras", systemPrompt);
+        Assert.Equal("Título", generated.Title);
+        Assert.Equal(
+            "Uma descrição curta e útil.",
+            generated.YouTubeDescription);
+        Assert.Contains("#InaêResponde", generated.YouTubeHashtags);
+        var scriptSchema = body.RootElement
+            .GetProperty("text")
+            .GetProperty("format")
+            .GetProperty("schema");
+        var required = scriptSchema
+            .GetProperty("required")
+            .EnumerateArray()
+            .Select(item => item.GetString())
+            .ToArray();
+        Assert.Contains("youtube_description", required);
+        Assert.Contains("youtube_hashtags", required);
         Assert.True(
             systemPrompt.IndexOf(
                 "[ESTRUTURA NARRATIVA]",
@@ -203,7 +232,14 @@ public sealed class SceneGenerationTests
                 title = "Título",
                 hook = "Gancho",
                 full_narration = "Narração completa.",
-                conclusion = "Conclusão."
+                conclusion = "Conclusão.",
+                youtube_description = "Uma descrição curta e útil.",
+                youtube_hashtags = new[]
+                {
+                    "#InaêResponde",
+                    "#Educação",
+                    "#Ciência"
+                }
             });
             var responseBody = JsonSerializer.Serialize(new
             {

@@ -120,34 +120,6 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
-    public void RegistersThumbnailTextProviderIndependentlyFromMainTextProvider()
-    {
-        using var services = BuildServices(
-            new Dictionary<string, string?>
-            {
-                ["AiProviders:Text:Provider"] = "Fake",
-                ["AiProviders:Speech:Provider"] = "Fake",
-                ["AiProviders:Video:Provider"] = "Fake",
-                ["AiProviders:Image:Provider"] = "Fake",
-                ["Thumbnail:Text:Provider"] = "OpenAI",
-                ["Thumbnail:Text:Model"] = "gpt-5-nano",
-                ["Thumbnail:Text:ApiKey"] = "thumbnail-key",
-                ["Thumbnail:Background:Provider"] = "Fake"
-            },
-            addThumbnails: true);
-
-        using var scope = services.CreateScope();
-        Assert.IsType<FakeTextGenerationService>(
-            scope.ServiceProvider.GetRequiredService<ITextGenerationService>());
-        Assert.IsType<OpenAiThumbnailBriefGenerationService>(
-            scope.ServiceProvider.GetRequiredService<
-                IThumbnailBriefGenerationService>());
-        Assert.IsType<FakeThumbnailBackgroundGenerationService>(
-            scope.ServiceProvider.GetRequiredService<
-                IThumbnailBackgroundGenerationService>());
-    }
-
-    [Fact]
     public void RejectsMissingConfigurationOnlyForActiveProvider()
     {
         var options = new AiProviderOptions
@@ -190,6 +162,53 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
+    public void AllowsStockImageAnimationToWaitForViduCredentials()
+    {
+        var stockMedia = new StockMediaOptions
+        {
+            ImageFallbackAnimation = new()
+            {
+                Enabled = true,
+                Provider = "ViduQ2"
+            }
+        };
+        var aiProviders = new AiProviderOptions
+        {
+            Video = new VideoProviderOptions
+            {
+                Provider = "StockMedia",
+                ApiKey = ""
+            }
+        };
+
+        ServiceRegistration.ValidateStockMediaImageFallbackAnimation(
+            stockMedia,
+            aiProviders);
+    }
+
+    [Fact]
+    public void RejectsUnknownStockImageAnimationProvider()
+    {
+        var stockMedia = new StockMediaOptions
+        {
+            ImageFallbackAnimation = new()
+            {
+                Enabled = true,
+                Provider = "Unknown"
+            }
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ServiceRegistration.ValidateStockMediaImageFallbackAnimation(
+                stockMedia,
+                new AiProviderOptions()));
+
+        Assert.Contains(
+            "ImageFallbackAnimation:Provider deve ser ViduQ2",
+            error.Message);
+    }
+
+    [Fact]
     public void RejectsImpossibleSceneGenerationConfiguration()
     {
         var options = new SceneGenerationOptions
@@ -204,6 +223,43 @@ public sealed class ProviderSelectionTests
             () => ServiceRegistration.ValidateSceneGeneration(options));
 
         Assert.Contains("entre 50 e 80 segundos", error.Message);
+    }
+
+    [Fact]
+    public void FastCadenceDefaultsRemainMathematicallyValid()
+    {
+        var scenes = new SceneGenerationOptions();
+
+        ServiceRegistration.ValidateSceneGeneration(scenes);
+        ServiceRegistration.ValidateScriptGeneration(
+            new ScriptGenerationOptions());
+
+        Assert.Equal(60, scenes.DesiredProjectDurationSeconds);
+        Assert.Equal(12, scenes.TargetSceneCount);
+        Assert.Equal(3, scenes.MinSceneDurationSeconds);
+        Assert.Equal(6, scenes.MaxSceneDurationSeconds);
+        Assert.Equal(0.25, new FfmpegTransitionOptions().DurationSeconds);
+    }
+
+    [Fact]
+    public void RejectsSpeechSpeedOutsideElevenLabsRange()
+    {
+        var options = new AiProviderOptions
+        {
+            Speech = new SpeechProviderOptions
+            {
+                Provider = "ElevenLabs",
+                ApiKey = "test-only",
+                VoiceId = "voice",
+                Model = "eleven_v3",
+                Speed = 1.21
+            }
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => ServiceRegistration.ValidateActiveProviders(options));
+
+        Assert.Contains("Speed deve ficar entre 0.7 e 1.2", error.Message);
     }
 
     private static ServiceProvider BuildServices(

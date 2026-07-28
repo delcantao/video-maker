@@ -8,6 +8,7 @@ namespace VideoMaker.Infrastructure;
 public sealed class FfmpegVideoRenderer(
     LocalFileStorage storage,
     IOptions<FfmpegOptions> ffmpegOptions,
+    IOptions<ThumbnailOptions> thumbnailOptions,
     BackgroundMusicPlaylistSelector musicSelector,
     ILogger<FfmpegVideoRenderer> logger) : IVideoRenderer
 {
@@ -25,6 +26,8 @@ public sealed class FfmpegVideoRenderer(
         };
 
     private readonly FfmpegOptions _options = ffmpegOptions.Value;
+    private readonly ThumbnailOptions _thumbnailOptions =
+        thumbnailOptions.Value;
 
     public async Task<string> RenderAsync(
         VideoProject project,
@@ -39,7 +42,15 @@ public sealed class FfmpegVideoRenderer(
         var orderedScenes = scenes.OrderBy(scene => scene.Order).ToArray();
         var width = project.OutputWidth.GetValueOrDefault(_options.Width);
         var height = project.OutputHeight.GetValueOrDefault(_options.Height);
-        var transitionEnabled = _options.Transition.Enabled && orderedScenes.Length > 1;
+        var hasShortsIntro =
+            project.Kind == ProjectKind.YouTubeShort &&
+            _options.ShortsIntro.Enabled;
+        var timelineClipCount =
+            orderedScenes.Length +
+            (hasShortsIntro ? 1 : 0);
+        var transitionEnabled =
+            _options.Transition.Enabled &&
+            timelineClipCount > 1;
         var transitionType = ResolveTransitionType(transitionEnabled);
         var transitionDuration = ResolveTransitionDuration(
             orderedScenes,
@@ -58,6 +69,15 @@ public sealed class FfmpegVideoRenderer(
 
         Directory.CreateDirectory(workPath);
         var clips = new List<RenderedSceneClip>();
+        if (hasShortsIntro)
+        {
+            clips.Add(await CreateShortsIntroClipAsync(
+                workPath,
+                width,
+                height,
+                transitionEnabled ? transitionDuration : 0,
+                cancellationToken));
+        }
 
         for (var index = 0; index < orderedScenes.Length; index++)
         {
@@ -72,9 +92,11 @@ public sealed class FfmpegVideoRenderer(
                 .FirstOrDefault(asset => asset.Type == AssetType.Audio)
                 ?? throw new InvalidOperationException(
                     $"A cena {scene.Order} não possui áudio.");
-            var subtitle = scene.Assets
-                .OrderByDescending(asset => asset.CreatedAt)
-                .FirstOrDefault(asset => asset.Type == AssetType.Subtitle);
+            var subtitle = project.BurnSubtitles
+                ? scene.Assets
+                    .OrderByDescending(asset => asset.CreatedAt)
+                    .FirstOrDefault(asset => asset.Type == AssetType.Subtitle)
+                : null;
 
             var renderDuration = scene.AudioDurationSeconds ?? scene.DurationSeconds;
             if (scene.VideoDurationSeconds is not null &&
@@ -109,8 +131,8 @@ public sealed class FfmpegVideoRenderer(
             var filter = BuildSceneVideoFilter(
                 visual,
                 subtitle,
-                index,
-                orderedScenes.Length,
+                index + (hasShortsIntro ? 1 : 0),
+                timelineClipCount,
                 renderDuration,
                 clipDuration,
                 visualExtension,
@@ -145,6 +167,126 @@ public sealed class FfmpegVideoRenderer(
             finalPath,
             cancellationToken);
         return finalName;
+    }
+
+    private async Task<RenderedSceneClip> CreateShortsIntroClipAsync(
+        string workPath,
+        int width,
+        int height,
+        double visualExtension,
+        CancellationToken cancellationToken)
+    {
+        var options = _options.ShortsIntro;
+        ValidateShortsIntroOptions(options);
+        var sourcePath = ResolveBundledAssetPath(
+            options.FilePath,
+            "A vinheta de Shorts");
+        if (!File.Exists(sourcePath))
+        {
+            throw new InvalidOperationException(
+                $"A vinheta de Shorts não foi encontrada: {sourcePath}");
+        }
+
+        var fontPath = ResolveFontPath(_thumbnailOptions.FontPath);
+        var duration = options.DurationSeconds;
+        var clipDuration = duration + visualExtension;
+        var fadeInEnd =
+            options.TextStartSeconds +
+            options.TextFadeInSeconds;
+        var fadeOutStart =
+            duration -
+            options.TextFadeOutSeconds;
+        var alphaExpression =
+            $"if(lt(t,{Format(options.TextStartSeconds)}),0," +
+            $"if(lt(t,{Format(fadeInEnd)})," +
+            $"(t-{Format(options.TextStartSeconds)})/" +
+            $"{Format(options.TextFadeInSeconds)}," +
+            $"if(lt(t,{Format(fadeOutStart)}),1," +
+            $"if(lt(t,{Format(duration)})," +
+            $"({Format(duration)}-t)/" +
+            $"{Format(options.TextFadeOutSeconds)},0))))";
+        var fontSize = Math.Clamp(
+            (int)Math.Round(width * 92d / 720d),
+            72,
+            180);
+        var borderWidth = Math.Clamp(
+            (int)Math.Round(width / 144d),
+            4,
+            10);
+        var shadowOffset = Math.Clamp(
+            (int)Math.Round(width / 180d),
+            3,
+            8);
+        var title = EscapeDrawText(
+            string.Join(
+                ' ',
+                options.Text.Split(
+                    [' ', '\r', '\n', '\t'],
+                    StringSplitOptions.RemoveEmptyEntries |
+                    StringSplitOptions.TrimEntries))
+                .ToUpperInvariant());
+        var videoFilter =
+            $"scale={width}:{height}:force_original_aspect_ratio=decrease," +
+            $"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x07111f," +
+            $"setsar=1,trim=duration={Format(duration)},setpts=PTS-STARTPTS," +
+            $"drawtext=fontfile='{EscapeFilterPath(fontPath)}':" +
+            $"text='{title}':" +
+            $"fontcolor={ToFfmpegColor(_thumbnailOptions.TextColor, "FFFFFF")}:" +
+            $"fontsize={fontSize}:borderw={borderWidth}:" +
+            $"bordercolor={ToFfmpegColor(_thumbnailOptions.OutlineColor, "090A0F")}@0.92:" +
+            $"shadowx={shadowOffset}:shadowy={shadowOffset}:" +
+            "shadowcolor=black@0.65:" +
+            "x=(w-text_w)/2:y=(h-text_h)/2:" +
+            $"alpha='{alphaExpression}'," +
+            $"tpad=stop_mode=clone:stop_duration={Format(visualExtension)}," +
+            "fps=25";
+        var audioFadeOutStart = Math.Max(0, duration - 0.2);
+        var audioFilter =
+            $"atrim=duration={Format(duration)},asetpts=PTS-STARTPTS," +
+            $"volume={Format(options.AudioVolume)}," +
+            $"afade=t=out:st={Format(audioFadeOutStart)}:d=0.2," +
+            $"apad=pad_dur={Format(visualExtension)}," +
+            $"atrim=duration={Format(clipDuration)}";
+        var clipPath = Path.Combine(workPath, "shorts-intro.mp4");
+        var arguments = new List<string>
+        {
+            "-y",
+            "-i",
+            sourcePath,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-vf",
+            videoFilter,
+            "-af",
+            audioFilter,
+            "-t",
+            Format(clipDuration),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            clipPath
+        };
+        await FfmpegProcess.RunAsync(
+            _options.ExecutablePath,
+            arguments,
+            logger,
+            cancellationToken);
+        logger.LogInformation(
+            "Vinheta de Shorts adicionada com o título {Title}.",
+            options.Text);
+        return new RenderedSceneClip(
+            clipPath,
+            clipPath,
+            duration);
     }
 
     private string BuildSceneVideoFilter(
@@ -432,12 +574,25 @@ public sealed class FfmpegVideoRenderer(
         return selectedTrack;
     }
 
-    private static string ResolveBundledMusicPath(string relativePath)
+    private static string ResolveBundledMusicPath(string relativePath) =>
+        ResolveBundledAssetPath(
+            relativePath,
+            "O caminho de uma faixa da playlist");
+
+    private static string ResolveBundledAssetPath(
+        string relativePath,
+        string description)
     {
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            throw new InvalidOperationException(
+                $"{description} não pode ficar vazio.");
+        }
+
         if (Path.IsPathRooted(relativePath))
         {
             throw new InvalidOperationException(
-                "O caminho de uma faixa da playlist deve ser relativo ao aplicativo.");
+                $"{description} deve ser relativo ao aplicativo.");
         }
 
         var applicationRoot = Path.GetFullPath(AppContext.BaseDirectory);
@@ -449,10 +604,31 @@ public sealed class FfmpegVideoRenderer(
         if (!absolutePath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
-                "O caminho de uma faixa da playlist está fora do aplicativo.");
+                $"{description} está fora do aplicativo.");
         }
 
         return absolutePath;
+    }
+
+    private static string ResolveFontPath(string configuredPath)
+    {
+        if (string.IsNullOrWhiteSpace(configuredPath))
+        {
+            throw new InvalidOperationException(
+                "Configure Thumbnail:FontPath para renderizar a vinheta de Shorts.");
+        }
+
+        var fontPath = Path.IsPathRooted(configuredPath)
+            ? configuredPath
+            : Path.Combine(AppContext.BaseDirectory, configuredPath);
+        fontPath = Path.GetFullPath(fontPath);
+        if (!File.Exists(fontPath))
+        {
+            throw new InvalidOperationException(
+                $"A fonte configurada para a thumbnail e a vinheta não foi encontrada: {fontPath}");
+        }
+
+        return fontPath;
     }
 
     private string AddBackgroundMusicFilters(
@@ -535,6 +711,50 @@ public sealed class FfmpegVideoRenderer(
         }
     }
 
+    private static void ValidateShortsIntroOptions(
+        FfmpegShortsIntroOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(options.FilePath))
+        {
+            throw new InvalidOperationException(
+                "Ffmpeg:ShortsIntro:FilePath não pode ficar vazio.");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.Text))
+        {
+            throw new InvalidOperationException(
+                "Ffmpeg:ShortsIntro:Text não pode ficar vazio.");
+        }
+
+        if (options.DurationSeconds is <= 0 or > 10)
+        {
+            throw new InvalidOperationException(
+                "Ffmpeg:ShortsIntro:DurationSeconds deve ficar entre 0 e 10 segundos.");
+        }
+
+        if (options.TextStartSeconds < 0 ||
+            options.TextFadeInSeconds <= 0 ||
+            options.TextStartSeconds + options.TextFadeInSeconds >=
+            options.DurationSeconds)
+        {
+            throw new InvalidOperationException(
+                "O início e o fade-in do texto da vinheta precisam caber na duração configurada.");
+        }
+
+        if (options.TextFadeOutSeconds <= 0 ||
+            options.TextFadeOutSeconds >= options.DurationSeconds)
+        {
+            throw new InvalidOperationException(
+                "Ffmpeg:ShortsIntro:TextFadeOutSeconds deve ser positivo e menor que a duração.");
+        }
+
+        if (options.AudioVolume is < 0 or > 1)
+        {
+            throw new InvalidOperationException(
+                "Ffmpeg:ShortsIntro:AudioVolume deve ficar entre 0 e 1.");
+        }
+    }
+
     private string ResolveTransitionType(bool transitionEnabled)
     {
         if (!transitionEnabled)
@@ -580,6 +800,24 @@ public sealed class FfmpegVideoRenderer(
 
     private static string EscapeFilterPath(string path) =>
         path.Replace("\\", "/").Replace(":", "\\:").Replace("'", "\\'");
+
+    private static string EscapeDrawText(string value) =>
+        value
+            .Replace("\\", "\\\\")
+            .Replace(":", "\\:")
+            .Replace("'", "\\'")
+            .Replace("%", "\\%");
+
+    private static string ToFfmpegColor(
+        string configuredColor,
+        string fallback)
+    {
+        var normalized = configuredColor.Trim().TrimStart('#');
+        return normalized.Length == 6 &&
+               normalized.All(Uri.IsHexDigit)
+            ? $"0x{normalized.ToUpperInvariant()}"
+            : $"0x{fallback}";
+    }
 
     private sealed record RenderedSceneClip(
         string VideoPath,

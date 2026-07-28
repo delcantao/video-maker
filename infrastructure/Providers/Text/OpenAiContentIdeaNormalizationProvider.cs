@@ -9,7 +9,8 @@ namespace VideoMaker.Infrastructure;
 public sealed class OpenAiContentIdeaNormalizationProvider(
     HttpClient httpClient,
     IOptions<AiProviderOptions> aiOptions,
-    IOptions<ManualContentIdeasOptions> manualOptions)
+    IOptions<ManualContentIdeasOptions> manualOptions,
+    IOptions<ShortsOptions> shortsOptions)
     : IContentIdeaNormalizationProvider
 {
     private static readonly JsonSerializerOptions JsonOptions =
@@ -17,6 +18,7 @@ public sealed class OpenAiContentIdeaNormalizationProvider(
     private readonly TextProviderOptions _textOptions = aiOptions.Value.Text;
     private readonly ManualContentIdeasOptions _manualOptions =
         manualOptions.Value;
+    private readonly ShortsOptions _shortsOptions = shortsOptions.Value;
 
     public async Task<ContentIdeaNormalizationResult> NormalizeAsync(
         ContentIdeaNormalizationRequest request,
@@ -28,6 +30,10 @@ public sealed class OpenAiContentIdeaNormalizationProvider(
                 "Configure AiProviders:Text:ApiKey para analisar ideias manuais.");
         }
 
+        var durationRange = SceneDurationPlanner.GetTotalDurationRange(
+            _shortsOptions.TargetSceneCount,
+            _shortsOptions.MinSceneDurationSeconds,
+            _shortsOptions.MaxSceneDurationSeconds);
         var alternativeInstruction = request.GenerateAlternativeApproach
             ? $"""
                Já existe conteúdo semelhante.
@@ -67,7 +73,8 @@ public sealed class OpenAiContentIdeaNormalizationProvider(
 
                         Gere pergunta principal, título provisório, assunto, categoria,
                         resumo da abordagem, gancho inicial, pontos essenciais, palavras-chave,
-                        duração sugerida entre 20 e 180 segundos, nível de complexidade
+                        duração sugerida entre {durationRange.Minimum} e
+                        {durationRange.Maximum} segundos, nível de complexidade
                         e possíveis termos de pesquisa.
                         """
                 }
@@ -80,7 +87,9 @@ public sealed class OpenAiContentIdeaNormalizationProvider(
                     type = "json_schema",
                     name = "manual_content_idea",
                     strict = true,
-                    schema = CreateSchema()
+                    schema = CreateSchema(
+                        durationRange.Minimum,
+                        durationRange.Maximum)
                 }
             }
         };
@@ -115,7 +124,10 @@ public sealed class OpenAiContentIdeaNormalizationProvider(
                 json,
                 JsonOptions)
                 ?? throw new JsonException("Briefing vazio.");
-            Validate(brief);
+            Validate(
+                brief,
+                durationRange.Minimum,
+                durationRange.Maximum);
             var (inputTokens, outputTokens) = ReadUsage(root);
             return new ContentIdeaNormalizationResult(
                 brief,
@@ -135,7 +147,9 @@ public sealed class OpenAiContentIdeaNormalizationProvider(
         }
     }
 
-    private static object CreateSchema() => new
+    private static object CreateSchema(
+        int minimumDurationSeconds,
+        int maximumDurationSeconds) => new
     {
         type = "object",
         additionalProperties = false,
@@ -178,8 +192,8 @@ public sealed class OpenAiContentIdeaNormalizationProvider(
             suggestedDurationSeconds = new
             {
                 type = "integer",
-                minimum = 20,
-                maximum = 180
+                minimum = minimumDurationSeconds,
+                maximum = maximumDurationSeconds
             },
             complexity = new
             {
@@ -245,13 +259,18 @@ public sealed class OpenAiContentIdeaNormalizationProvider(
             ? result
             : 0;
 
-    private static void Validate(ManualContentIdeaBrief brief)
+    private static void Validate(
+        ManualContentIdeaBrief brief,
+        int minimumDurationSeconds,
+        int maximumDurationSeconds)
     {
         if (string.IsNullOrWhiteSpace(brief.NormalizedQuestion) ||
             string.IsNullOrWhiteSpace(brief.ProvisionalTitle) ||
             string.IsNullOrWhiteSpace(brief.Approach) ||
             string.IsNullOrWhiteSpace(brief.Hook) ||
-            brief.MainPoints.Count == 0)
+            brief.MainPoints.Count == 0 ||
+            brief.SuggestedDurationSeconds < minimumDurationSeconds ||
+            brief.SuggestedDurationSeconds > maximumDurationSeconds)
         {
             throw new JsonException("O briefing não possui os campos obrigatórios.");
         }

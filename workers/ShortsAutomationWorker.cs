@@ -1,6 +1,8 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure;
+using VideoMaker.Infrastructure.DB;
 
 namespace VideoMaker.Worker;
 
@@ -21,6 +23,7 @@ public sealed class ShortsAutomationWorker(
             return;
         }
 
+        await WaitForDatabaseAsync(stoppingToken);
         var cycleInterval = TimeSpan.FromMinutes(
             Math.Max(1, _options.PollIntervalMinutes));
         var pipelineInterval = TimeSpan.FromSeconds(
@@ -71,6 +74,30 @@ public sealed class ShortsAutomationWorker(
             }
 
             await Task.Delay(pipelineInterval, stoppingToken);
+        }
+    }
+
+    private async Task WaitForDatabaseAsync(
+        CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var db = scope.ServiceProvider
+                    .GetRequiredService<VideoMakerDbContext>();
+                await db.Database.MigrateAsync(cancellationToken);
+                return;
+            }
+            catch (Exception exception) when (
+                !cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    exception,
+                    "Banco ainda indisponível para Shorts; nova tentativa em 2 segundos.");
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+            }
         }
     }
 }

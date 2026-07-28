@@ -74,7 +74,8 @@ public sealed class ElevenLabsTextToSpeechService(
                 stability = _options.Stability,
                 similarity_boost = _options.SimilarityBoost,
                 style = _options.Style,
-                use_speaker_boost = _options.SpeakerBoost
+                use_speaker_boost = _options.SpeakerBoost,
+                speed = _options.Speed
             }
         };
         if (!model.Equals("eleven_v3", StringComparison.OrdinalIgnoreCase))

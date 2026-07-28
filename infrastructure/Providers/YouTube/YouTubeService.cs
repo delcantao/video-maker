@@ -28,7 +28,10 @@ public sealed class YouTubeService(
         "https://www.googleapis.com/auth/youtube.upload";
     public const string ReadScope =
         "https://www.googleapis.com/auth/youtube.readonly";
-    public static string RequiredScopes => $"{UploadScope} {ReadScope}";
+    public const string CommentsScope =
+        "https://www.googleapis.com/auth/youtube.force-ssl";
+    public static string RequiredScopes =>
+        $"{UploadScope} {ReadScope} {CommentsScope}";
     private const int MaximumThumbnailBytes = 2 * 1024 * 1024;
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
@@ -55,7 +58,7 @@ public sealed class YouTubeService(
             new("scope", RequiredScopes),
             new("access_type", "offline"),
             new("include_granted_scopes", "true"),
-            new("prompt", "consent"),
+            new("prompt", "consent select_account"),
             new("state", state)
         });
         return $"https://accounts.google.com/o/oauth2/v2/auth{query}";
@@ -110,6 +113,31 @@ public sealed class YouTubeService(
             DateTimeOffset.UtcNow.AddSeconds(Math.Max(60, token.ExpiresIn));
         credential.Scope = token.Scope ?? RequiredScopes;
         credential.TokenType = token.TokenType ?? "Bearer";
+        if (HasScope(credential.Scope, ReadScope))
+        {
+            try
+            {
+                var channel = await FetchConnectedChannelAsync(
+                    token.AccessToken,
+                    cancellationToken);
+                if (channel is not null)
+                {
+                    ApplyChannel(credential, channel);
+                }
+            }
+            catch (OperationCanceledException) when (
+                cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning(
+                    exception,
+                    "O OAuth foi concluído, mas o canal conectado não pôde ser identificado.");
+            }
+        }
+
         credential.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
     }
@@ -129,6 +157,73 @@ public sealed class YouTubeService(
                     credential.ProtectedRefreshToken != null ||
                     credential.AccessTokenExpiresAt > DateTimeOffset.UtcNow,
                 cancellationToken);
+    }
+
+    public Task<bool> HasUploadPermissionAsync(
+        CancellationToken cancellationToken) =>
+        HasScopeAsync(UploadScope, cancellationToken);
+
+    public Task<bool> HasCommentsPermissionAsync(
+        CancellationToken cancellationToken) =>
+        HasScopeAsync(CommentsScope, cancellationToken);
+
+    public async Task<YouTubeConnectedAccount?> GetConnectedAccountAsync(
+        CancellationToken cancellationToken)
+    {
+        if (!IsConfigured)
+        {
+            return null;
+        }
+
+        var credential = await db.YouTubeCredentials
+            .OrderByDescending(item => item.UpdatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (credential is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(credential.ChannelId) &&
+            !string.IsNullOrWhiteSpace(credential.ChannelTitle))
+        {
+            return ToConnectedAccount(credential, requiresReconnect: false);
+        }
+
+        if (!HasScope(credential.Scope, ReadScope))
+        {
+            return ToConnectedAccount(credential, requiresReconnect: true);
+        }
+
+        try
+        {
+            var accessToken = await GetAccessTokenAsync(cancellationToken);
+            var channel = await FetchConnectedChannelAsync(
+                accessToken,
+                cancellationToken);
+            if (channel is null)
+            {
+                return ToConnectedAccount(
+                    credential,
+                    requiresReconnect: true);
+            }
+
+            ApplyChannel(credential, channel);
+            credential.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(cancellationToken);
+            return ToConnectedAccount(credential, requiresReconnect: false);
+        }
+        catch (OperationCanceledException) when (
+            cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(
+                exception,
+                "Não foi possível identificar o canal conectado ao YouTube.");
+            return ToConnectedAccount(credential, requiresReconnect: true);
+        }
     }
 
     public async Task<YouTubePublishResult> PublishAsync(
@@ -189,6 +284,14 @@ public sealed class YouTubeService(
                 cancellationToken.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (ProviderException exception)
+            {
+                logger.LogWarning(
+                    exception,
+                    "Vídeo {VideoId} enviado, mas a thumbnail não pôde ser aplicada.",
+                    videoId);
+                warning = exception.UserMessage;
             }
             catch (Exception exception)
             {
@@ -279,12 +382,81 @@ public sealed class YouTubeService(
             .Select(item => item.Scope)
             .FirstOrDefaultAsync(cancellationToken);
         return !string.IsNullOrWhiteSpace(grantedScopes) &&
-               grantedScopes.Split(
-                       ' ',
-                       StringSplitOptions.RemoveEmptyEntries |
-                       StringSplitOptions.TrimEntries)
-                   .Contains(scope, StringComparer.Ordinal);
+               HasScope(grantedScopes, scope);
     }
+
+    private async Task<YouTubeConnectedAccount?> FetchConnectedChannelAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            "https://www.googleapis.com/youtube/v3/channels" +
+            "?part=snippet&mine=true");
+        request.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", accessToken);
+        using var response = await httpClient.SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            logger.LogWarning(
+                "O YouTube não retornou a identidade do canal. Status {StatusCode}.",
+                response.StatusCode);
+            return null;
+        }
+
+        await using var stream =
+            await response.Content.ReadAsStreamAsync(cancellationToken);
+        var payload = await JsonSerializer.DeserializeAsync<ChannelListResponse>(
+            stream,
+            JsonOptions,
+            cancellationToken);
+        var channel = payload?.Items.FirstOrDefault();
+        if (channel is null ||
+            string.IsNullOrWhiteSpace(channel.Id) ||
+            string.IsNullOrWhiteSpace(channel.Snippet?.Title))
+        {
+            return null;
+        }
+
+        var thumbnailUrl =
+            channel.Snippet.Thumbnails?.High?.Url ??
+            channel.Snippet.Thumbnails?.Medium?.Url ??
+            channel.Snippet.Thumbnails?.Default?.Url;
+        return new YouTubeConnectedAccount(
+            channel.Id,
+            channel.Snippet.Title,
+            thumbnailUrl,
+            RequiresReconnect: false);
+    }
+
+    private static void ApplyChannel(
+        YouTubeCredential credential,
+        YouTubeConnectedAccount channel)
+    {
+        credential.ChannelId = channel.ChannelId;
+        credential.ChannelTitle = channel.ChannelTitle;
+        credential.ChannelThumbnailUrl = channel.ThumbnailUrl;
+    }
+
+    private static YouTubeConnectedAccount ToConnectedAccount(
+        YouTubeCredential credential,
+        bool requiresReconnect) =>
+        new(
+            credential.ChannelId,
+            credential.ChannelTitle,
+            credential.ChannelThumbnailUrl,
+            requiresReconnect);
+
+    private static bool HasScope(string? grantedScopes, string scope) =>
+        !string.IsNullOrWhiteSpace(grantedScopes) &&
+        grantedScopes.Split(
+                ' ',
+                StringSplitOptions.RemoveEmptyEntries |
+                StringSplitOptions.TrimEntries)
+            .Contains(scope, StringComparer.Ordinal);
 
     private async Task<string> UploadVideoAsync(
         string accessToken,
@@ -305,7 +477,7 @@ public sealed class YouTubeService(
             status = new
             {
                 privacyStatus = _options.PrivacyStatus,
-                containsSyntheticMedia = true
+                containsSyntheticMedia = _options.ContainsSyntheticMedia
             }
         };
 
@@ -397,9 +569,104 @@ public sealed class YouTubeService(
             cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            throw CreateApiError(
-                response.StatusCode,
-                "O YouTube recusou a thumbnail customizada.");
+            throw await CreateThumbnailApiErrorAsync(
+                response,
+                cancellationToken);
+        }
+    }
+
+    private async Task<ProviderException> CreateThumbnailApiErrorAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        var apiError = await ReadApiErrorAsync(
+            response,
+            cancellationToken);
+        logger.LogWarning(
+            "O YouTube recusou a thumbnail. Status={StatusCode}, Reason={Reason}, ProviderMessage={ProviderMessage}.",
+            response.StatusCode,
+            apiError.Reason ?? "unknown",
+            apiError.Message ?? "not provided");
+
+        var message = apiError.Reason switch
+        {
+            "invalidImage" =>
+                "O vídeo foi enviado, mas o YouTube considerou a imagem da thumbnail inválida. Gere a thumbnail novamente e tente aplicá-la.",
+            "mediaBodyRequired" =>
+                "O vídeo foi enviado, mas o YouTube não recebeu os bytes da thumbnail. Tente aplicá-la novamente.",
+            "videoNotFound" =>
+                "O vídeo foi enviado, mas o YouTube não o encontrou para aplicar a thumbnail. Confirme que o canal conectado é o proprietário do vídeo.",
+            "uploadRateLimitExceeded" =>
+                "O vídeo foi enviado, mas o canal atingiu o limite recente de thumbnails personalizadas. Aguarde até 24 horas e use “Reenviar thumbnail”; não é necessário renderizar novamente.",
+            "quotaExceeded" or
+                "dailyLimitExceeded" or
+                "dailyLimitExceededUnreg" =>
+                "O vídeo foi enviado, mas a quota da YouTube Data API não permite aplicar a thumbnail agora. Revise a quota no Google Cloud e depois use “Reenviar thumbnail”.",
+            "insufficientPermissions" or
+                "authError" or
+                "invalidCredentials" =>
+                "O vídeo foi enviado, mas a autorização não permite aplicar a thumbnail. Reconecte a conta do YouTube e tente novamente.",
+            "forbidden" =>
+                "O vídeo foi enviado, mas o canal não está habilitado para thumbnails personalizadas, perdeu essa permissão ou não é proprietário do vídeo. No YouTube Studio, abra Configurações > Canal > Qualificação para recursos e habilite Recursos intermediários (verificação por telefone). Depois use “Reenviar thumbnail”; não é necessário renderizar nem enviar o vídeo novamente.",
+            _ when response.StatusCode == HttpStatusCode.Unauthorized =>
+                "O vídeo foi enviado, mas a autorização do YouTube expirou. Reconecte a conta e use “Reenviar thumbnail”.",
+            _ when response.StatusCode == HttpStatusCode.TooManyRequests =>
+                "O vídeo foi enviado, mas o YouTube limitou temporariamente o envio de thumbnails. Aguarde e use “Reenviar thumbnail”.",
+            _ when !string.IsNullOrWhiteSpace(apiError.Message) =>
+                $"O vídeo foi enviado, mas o YouTube recusou a thumbnail: {apiError.Message}",
+            _ =>
+                "O vídeo foi enviado, mas o YouTube recusou a thumbnail customizada."
+        };
+        return new ProviderException(
+            message,
+            isTransient:
+                response.StatusCode == HttpStatusCode.TooManyRequests ||
+                (int)response.StatusCode >= 500);
+    }
+
+    private static async Task<YouTubeApiError> ReadApiErrorAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream =
+                await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var document = await JsonDocument.ParseAsync(
+                stream,
+                cancellationToken: cancellationToken);
+            if (!document.RootElement.TryGetProperty(
+                    "error",
+                    out var error))
+            {
+                return new YouTubeApiError(null, null);
+            }
+
+            var message = error.TryGetProperty(
+                "message",
+                out var messageElement)
+                ? messageElement.GetString()
+                : null;
+            string? reason = null;
+            if (error.TryGetProperty("errors", out var errors) &&
+                errors.ValueKind == JsonValueKind.Array &&
+                errors.GetArrayLength() > 0 &&
+                errors[0].TryGetProperty(
+                    "reason",
+                    out var reasonElement))
+            {
+                reason = reasonElement.GetString();
+            }
+
+            return new YouTubeApiError(reason, message);
+        }
+        catch (JsonException)
+        {
+            return new YouTubeApiError(null, null);
+        }
+        catch (InvalidOperationException)
+        {
+            return new YouTubeApiError(null, null);
         }
     }
 
@@ -564,4 +831,37 @@ public sealed class YouTubeService(
         [JsonPropertyName("token_type")]
         public string? TokenType { get; set; }
     }
+
+    private sealed class ChannelListResponse
+    {
+        public List<ChannelResource> Items { get; set; } = [];
+    }
+
+    private sealed class ChannelResource
+    {
+        public string Id { get; set; } = "";
+        public ChannelSnippet? Snippet { get; set; }
+    }
+
+    private sealed class ChannelSnippet
+    {
+        public string Title { get; set; } = "";
+        public ChannelThumbnails? Thumbnails { get; set; }
+    }
+
+    private sealed class ChannelThumbnails
+    {
+        public ChannelThumbnail? Default { get; set; }
+        public ChannelThumbnail? Medium { get; set; }
+        public ChannelThumbnail? High { get; set; }
+    }
+
+    private sealed class ChannelThumbnail
+    {
+        public string? Url { get; set; }
+    }
+
+    private sealed record YouTubeApiError(
+        string? Reason,
+        string? Message);
 }

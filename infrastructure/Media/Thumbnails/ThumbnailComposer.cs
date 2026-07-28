@@ -148,7 +148,7 @@ public sealed class ThumbnailComposer(ThumbnailOptions options)
         }
 
         throw new ProviderException(
-            "A pergunta gerada ficou longa demais para caber na thumbnail.");
+            "O título do roteiro ficou longo demais para caber na thumbnail.");
     }
 
     private IReadOnlyList<TextLine> Wrap(

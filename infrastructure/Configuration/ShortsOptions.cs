@@ -12,6 +12,7 @@ public sealed class ShortsOptions
     public double SimilarityThreshold { get; set; } = 0.90;
     public int MinimumLikes { get; set; }
     public int MinimumCommentLength { get; set; } = 12;
+    public string RequiredHashtag { get; set; } = "#InaêResponde";
     public int MaxCommentPagesPerImport { get; set; } = 5;
     public int DesiredDurationSeconds { get; set; } = 45;
     public int TargetSceneCount { get; set; } = 6;
@@ -19,6 +20,7 @@ public sealed class ShortsOptions
     public int MaxSceneDurationSeconds { get; set; } = 9;
     public int Width { get; set; } = 1080;
     public int Height { get; set; } = 1920;
+    public bool BurnSubtitles { get; set; }
     public string AspectRatio { get; set; } = "9:16";
     public string Language { get; set; } = "pt-BR";
     public string TextModel { get; set; } = "gpt-5-nano";

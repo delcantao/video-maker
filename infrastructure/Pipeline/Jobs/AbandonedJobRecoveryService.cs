@@ -63,7 +63,7 @@ public sealed class AbandonedJobRecoveryService(
                              scene.Status is SceneStatus.AudioGenerating
                                  or SceneStatus.VisualGenerating))
             {
-                RestoreSceneStatus(scene, now);
+                RestoreSceneStatus(scene, project.BurnSubtitles, now);
             }
 
             if (project.Jobs.Any(
@@ -72,7 +72,9 @@ public sealed class AbandonedJobRecoveryService(
                 continue;
             }
 
-            var issue = RenderReadiness.FindIssue(project.Scenes);
+            var issue = RenderReadiness.FindIssue(
+                project.Scenes,
+                project.BurnSubtitles);
             if (project.Status is ProjectStatus.Generating or ProjectStatus.Rendering)
             {
                 if (issue is null)
@@ -103,14 +105,17 @@ public sealed class AbandonedJobRecoveryService(
         return abandonedJobs.Length;
     }
 
-    private static void RestoreSceneStatus(Scene scene, DateTimeOffset now)
+    private static void RestoreSceneStatus(
+        Scene scene,
+        bool requireSubtitles,
+        DateTimeOffset now)
     {
         var hasAudio = scene.Assets.Any(asset => asset.Type == AssetType.Audio);
         var hasSubtitle = scene.Assets.Any(asset => asset.Type == AssetType.Subtitle);
         var hasVisual = scene.Assets.Any(
             asset => asset.Type is AssetType.Image or AssetType.Video);
 
-        if (!hasAudio || !hasSubtitle)
+        if (!hasAudio || (requireSubtitles && !hasSubtitle))
         {
             scene.Status = SceneStatus.Failed;
             scene.ErrorMessage =

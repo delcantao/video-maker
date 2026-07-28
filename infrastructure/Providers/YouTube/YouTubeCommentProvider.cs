@@ -33,11 +33,11 @@ public sealed class YouTubeCommentProvider(
         }
 
         if (!await tokens.HasScopeAsync(
-                YouTubeService.ReadScope,
+                YouTubeService.CommentsScope,
                 cancellationToken))
         {
             throw new ProviderException(
-                "A conexão do YouTube ainda não possui permissão de leitura. Reconecte a conta.");
+                "A conexão do YouTube ainda não possui permissão para ler comentários. Reconecte a conta e autorize o acesso aos comentários.");
         }
 
         var accessToken = await tokens.GetAccessTokenAsync(cancellationToken);
@@ -68,11 +68,9 @@ public sealed class YouTubeCommentProvider(
                 cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                throw new ProviderException(
-                    response.StatusCode == System.Net.HttpStatusCode.Forbidden
-                        ? "A conexão do YouTube não possui permissão de leitura. Reconecte a conta."
-                        : "O YouTube não permitiu importar os comentários.",
-                    isTransient: (int)response.StatusCode >= 500);
+                throw await CreateCommentsApiErrorAsync(
+                    response,
+                    cancellationToken);
             }
 
             await using var stream =
@@ -129,6 +127,57 @@ public sealed class YouTubeCommentProvider(
         }
 
         return comments;
+    }
+
+    private static async Task<ProviderException> CreateCommentsApiErrorAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        string? reason = null;
+        try
+        {
+            await using var stream =
+                await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var document = await JsonDocument.ParseAsync(
+                stream,
+                cancellationToken: cancellationToken);
+            reason = document.RootElement
+                .GetProperty("error")
+                .GetProperty("errors")[0]
+                .GetProperty("reason")
+                .GetString();
+        }
+        catch (JsonException)
+        {
+            // A resposta sem o envelope padrão ainda recebe uma mensagem útil.
+        }
+        catch (InvalidOperationException)
+        {
+            // A resposta sem o envelope padrão ainda recebe uma mensagem útil.
+        }
+        catch (KeyNotFoundException)
+        {
+            // A resposta sem o envelope padrão ainda recebe uma mensagem útil.
+        }
+
+        var message = reason switch
+        {
+            "insufficientPermissions" =>
+                "A autorização do YouTube não permite ler comentários. Reconecte a conta e autorize o acesso aos comentários.",
+            "quotaExceeded" or "dailyLimitExceeded" =>
+                "A quota da API do YouTube foi atingida. Aguarde a renovação da quota ou revise os limites no Google Cloud.",
+            "commentsDisabled" =>
+                "Os comentários estão desativados no vídeo consultado.",
+            "channelNotFound" =>
+                "O canal conectado não foi encontrado pelo YouTube.",
+            "forbidden" =>
+                "O YouTube recusou o acesso aos comentários. Confirme que a conta conectada é proprietária do canal.",
+            _ =>
+                "O YouTube não permitiu importar os comentários."
+        };
+        return new ProviderException(
+            message,
+            isTransient: (int)response.StatusCode >= 500);
     }
 
     private async Task<string> GetOwnChannelIdAsync(

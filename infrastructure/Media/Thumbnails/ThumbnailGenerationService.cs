@@ -1,32 +1,55 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
 
 namespace VideoMaker.Infrastructure;
 
 public sealed class ThumbnailGenerationService(
-    IThumbnailBriefGenerationService briefGeneration,
     IThumbnailBackgroundGenerationService backgroundGeneration,
     ThumbnailComposer composer,
     LocalFileStorage storage,
     IOptions<ThumbnailOptions> thumbnailOptions) : IThumbnailGenerationService
 {
+    private static readonly HashSet<string> HighlightStopWords =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "a",
+            "ao",
+            "aos",
+            "as",
+            "com",
+            "como",
+            "da",
+            "das",
+            "de",
+            "do",
+            "dos",
+            "e",
+            "em",
+            "é",
+            "na",
+            "nas",
+            "no",
+            "nos",
+            "o",
+            "os",
+            "para",
+            "por",
+            "qual",
+            "quais",
+            "que",
+            "são",
+            "se",
+            "um",
+            "uma"
+        };
     private readonly ThumbnailOptions _options = thumbnailOptions.Value;
 
     public async Task<ThumbnailGenerationResult> GenerateAsync(
         ThumbnailGenerationRequest request,
         CancellationToken cancellationToken)
     {
-        var brief = await briefGeneration.GenerateAsync(
-            new ThumbnailBriefGenerationRequest
-            {
-                ProjectId = request.ProjectId,
-                Attempt = request.Attempt,
-                OriginalQuestion = request.OriginalQuestion,
-                VideoTitle = request.VideoTitle,
-                Script = request.Script,
-                ScenePrompts = request.ScenePrompts
-            },
-            cancellationToken);
+        var brief = BuildBrief(request);
         var isInstagram = request.Format == ThumbnailFormat.Instagram;
         var canvas = isInstagram
             ? _options.InstagramCanvas()
@@ -64,7 +87,7 @@ public sealed class ThumbnailGenerationService(
             isInstagram ? "thumbnail-instagram.png" : "thumbnail.png");
         await composer.ComposeAsync(
             background.ImageBytes,
-            brief.Question,
+            brief.Title,
             brief.HighlightedWords,
             storage.PrepareFile(thumbnailPath),
             canvas,
@@ -74,15 +97,83 @@ public sealed class ThumbnailGenerationService(
         {
             ThumbnailFilePath = thumbnailPath,
             BackgroundFilePath = backgroundPath,
-            Question = brief.Question,
+            Question = brief.Title,
             Provider = background.Provider,
             Model = background.Model,
             ExternalRequestId = background.ExternalRequestId
         };
     }
 
+    private static ThumbnailBrief BuildBrief(
+        ThumbnailGenerationRequest request)
+    {
+        var title = NormalizeTitle(
+            string.IsNullOrWhiteSpace(request.VideoTitle)
+                ? request.OriginalQuestion
+                : request.VideoTitle);
+        var theme = NormalizeTitle(
+            string.IsNullOrWhiteSpace(request.OriginalQuestion)
+                ? title
+                : request.OriginalQuestion);
+        var visualElements = request.ScenePrompts
+            .Where(prompt => !string.IsNullOrWhiteSpace(prompt))
+            .Select(prompt => NormalizeVisualElement(prompt))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(4)
+            .ToList();
+        if (visualElements.Count == 0)
+        {
+            visualElements.Add(theme);
+        }
+
+        var titleWords = Regex.Matches(
+                title,
+                @"[\p{L}\p{M}\p{N}]+")
+            .Select(match => match.Value)
+            .ToArray();
+        var highlightedWords = titleWords
+            .Where(word =>
+                word.Length >= 4 &&
+                !HighlightStopWords.Contains(word))
+            .OrderByDescending(word => word.Length)
+            .Take(3)
+            .ToArray();
+        if (highlightedWords.Length == 0)
+        {
+            highlightedWords = titleWords.Take(2).ToArray();
+        }
+
+        return new ThumbnailBrief(
+            title,
+            theme,
+            visualElements,
+            highlightedWords);
+    }
+
+    private static string NormalizeTitle(string value)
+    {
+        var normalized = string.Join(
+            ' ',
+            value.Split(
+                [' ', '\r', '\n', '\t'],
+                StringSplitOptions.RemoveEmptyEntries |
+                StringSplitOptions.TrimEntries));
+        return string.IsNullOrWhiteSpace(normalized)
+            ? "Entenda este assunto"
+            : normalized;
+    }
+
+    private static string NormalizeVisualElement(string value)
+    {
+        const int maximumLength = 240;
+        var normalized = NormalizeTitle(value);
+        return normalized.Length <= maximumLength
+            ? normalized
+            : normalized[..maximumLength].TrimEnd();
+    }
+
     private static string BuildBackgroundPrompt(
-        GeneratedThumbnailBrief brief,
+        ThumbnailBrief brief,
         ThumbnailFormat format)
     {
         var elements = brief.VisualElements.Count == 0
@@ -92,11 +183,17 @@ public sealed class ThumbnailGenerationService(
         return
             $"Gere uma imagem de fundo para uma thumbnail educativa em formato {aspectRatio}.\n" +
             $"Tema: “{brief.Theme}”.\n" +
-            $"Pergunta que será exibida posteriormente: “{brief.Question}”.\n" +
+            $"Título que será exibido posteriormente: “{brief.Title}”.\n" +
             $"Elementos visuais relevantes: {elements}.\n" +
             "A imagem deve representar claramente o assunto e usar cores coerentes com ele.\n" +
             "Crie uma composição profissional, chamativa e com profundidade.\n" +
             "Preserve uma área limpa e com bom contraste no centro para aplicação posterior de texto grande.\n" +
             "Não inclua textos, letras, números, logotipos ou marcas-d’água.";
     }
+
+    private sealed record ThumbnailBrief(
+        string Title,
+        string Theme,
+        IReadOnlyList<string> VisualElements,
+        IReadOnlyList<string> HighlightedWords);
 }

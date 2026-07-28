@@ -23,7 +23,6 @@ public sealed class ThumbnailOptions
     public string TextColor { get; set; } = "#FFFFFF";
     public string HighlightColor { get; set; } = "#FFD54A";
     public string OutlineColor { get; set; } = "#090A0F";
-    public ThumbnailTextOptions Text { get; set; } = new();
     public ThumbnailBackgroundOptions Background { get; set; } = new();
 
     public ThumbnailCanvas YouTubeCanvas() => new(
@@ -50,13 +49,6 @@ public sealed record ThumbnailCanvas(
     int SafeMarginVertical,
     float MaxFontSize,
     float MinFontSize);
-
-public sealed class ThumbnailTextOptions
-{
-    public string Provider { get; set; } = "OpenAI";
-    public string Model { get; set; } = "gpt-5-nano";
-    public string ApiKey { get; set; } = "";
-}
 
 public sealed class ThumbnailBackgroundOptions
 {

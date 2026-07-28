@@ -145,7 +145,12 @@ public sealed class ProjectJobWorker(
                 var retryProject = await db.Projects.SingleAsync(
                     x => x.Id == retryJob.ProjectId,
                     CancellationToken.None);
-                retryProject.Status = ProjectStatus.Generating;
+                retryProject.Status = retryJob.Type switch
+                {
+                    JobType.UploadYouTube => ProjectStatus.Publishing,
+                    JobType.Render => ProjectStatus.Rendering,
+                    _ => ProjectStatus.Generating
+                };
                 retryProject.LastError =
                     $"Falha temporária; nova tentativa {retryJob.Attempts + 1} de {_maxAttempts}.";
                 retryProject.UpdatedAt = DateTimeOffset.UtcNow;

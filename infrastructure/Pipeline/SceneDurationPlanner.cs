@@ -4,6 +4,40 @@ namespace VideoMaker.Infrastructure;
 
 internal static class SceneDurationPlanner
 {
+    public static int ClampDesiredDuration(
+        int desiredDurationSeconds,
+        int targetSceneCount,
+        int minSceneDurationSeconds,
+        int maxSceneDurationSeconds)
+    {
+        var (minimumTotal, maximumTotal) = GetTotalRange(
+            targetSceneCount,
+            minSceneDurationSeconds,
+            maxSceneDurationSeconds);
+        return (int)Math.Clamp(
+            (long)desiredDurationSeconds,
+            minimumTotal,
+            maximumTotal);
+    }
+
+    public static (int Minimum, int Maximum) GetTotalDurationRange(
+        int targetSceneCount,
+        int minSceneDurationSeconds,
+        int maxSceneDurationSeconds)
+    {
+        var (minimum, maximum) = GetTotalRange(
+            targetSceneCount,
+            minSceneDurationSeconds,
+            maxSceneDurationSeconds);
+        if (minimum > int.MaxValue || maximum > int.MaxValue)
+        {
+            throw new ProviderException(
+                "A duração total configurada para as cenas é muito grande.");
+        }
+
+        return ((int)minimum, (int)maximum);
+    }
+
     public static IReadOnlyList<int> Create(SceneGenerationRequest request)
     {
         Validate(request);
@@ -29,21 +63,10 @@ internal static class SceneDurationPlanner
 
     public static void Validate(SceneGenerationRequest request)
     {
-        if (request.TargetSceneCount <= 0)
-        {
-            throw new ProviderException("A quantidade de cenas deve ser maior que zero.");
-        }
-
-        if (request.MinSceneDurationSeconds <= 0 ||
-            request.MaxSceneDurationSeconds < request.MinSceneDurationSeconds)
-        {
-            throw new ProviderException("Os limites de duração das cenas são inválidos.");
-        }
-
-        var minimumTotal =
-            (long)request.TargetSceneCount * request.MinSceneDurationSeconds;
-        var maximumTotal =
-            (long)request.TargetSceneCount * request.MaxSceneDurationSeconds;
+        var (minimumTotal, maximumTotal) = GetTotalRange(
+            request.TargetSceneCount,
+            request.MinSceneDurationSeconds,
+            request.MaxSceneDurationSeconds);
         if (request.DesiredDurationSeconds < minimumTotal ||
             request.DesiredDurationSeconds > maximumTotal)
         {
@@ -51,5 +74,28 @@ internal static class SceneDurationPlanner
                 $"A duração total deve ficar entre {minimumTotal} e {maximumTotal} segundos " +
                 $"para {request.TargetSceneCount} cenas.");
         }
+    }
+
+    private static (long Minimum, long Maximum) GetTotalRange(
+        int targetSceneCount,
+        int minSceneDurationSeconds,
+        int maxSceneDurationSeconds)
+    {
+        if (targetSceneCount <= 0)
+        {
+            throw new ProviderException(
+                "A quantidade de cenas deve ser maior que zero.");
+        }
+
+        if (minSceneDurationSeconds <= 0 ||
+            maxSceneDurationSeconds < minSceneDurationSeconds)
+        {
+            throw new ProviderException(
+                "Os limites de duração das cenas são inválidos.");
+        }
+
+        return (
+            (long)targetSceneCount * minSceneDurationSeconds,
+            (long)targetSceneCount * maxSceneDurationSeconds);
     }
 }

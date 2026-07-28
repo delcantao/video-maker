@@ -1,0 +1,54 @@
+@page "/login"
+@model VideoMaker.Web.Pages.LoginModel
+@attribute [AllowAnonymous]
+@{
+    Layout = "_PublicLayout";
+    ViewData["Title"] = "Acesso administrativo";
+    ViewData["Description"] = "Entrada restrita para a área administrativa do AI Video Factory.";
+    ViewData["CanonicalPath"] = "/login";
+    ViewData["Robots"] = "noindex, nofollow, noarchive";
+}
+
+<section class="login-shell">
+    <div class="login-context">
+        <span class="eyebrow">ÁREA RESTRITA</span>
+        <h1>Controle editorial<br />em um só lugar.</h1>
+        <p>
+            Entre para criar, revisar, renderizar e publicar os projetos do canal.
+            O acesso é exclusivo do administrador configurado.
+        </p>
+        <ul>
+            <li><span>✓</span>Sessão protegida por cookie seguro</li>
+            <li><span>✓</span>Operações internas fora de indexação</li>
+            <li><span>✓</span>Publicação no YouTube somente com OAuth</li>
+        </ul>
+    </div>
+    <div class="login-card">
+        <div>
+            <span class="login-lock" aria-hidden="true">●</span>
+            <h2>Entrar na aplicação</h2>
+            <p>Use a credencial administrativa definida no ambiente.</p>
+        </div>
+        <form method="post">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+            <div asp-validation-summary="ModelOnly" class="form-error" role="alert"></div>
+            <label asp-for="Username">Usuário</label>
+            <input asp-for="Username" autocomplete="username" autofocus />
+            <span asp-validation-for="Username" class="field-error"></span>
+            <label asp-for="Password">Senha</label>
+            <input asp-for="Password" autocomplete="current-password" />
+            <span asp-validation-for="Password" class="field-error"></span>
+            <label class="remember-option">
+                <input asp-for="RememberMe" />
+                <span>Manter sessão neste dispositivo</span>
+            </label>
+            <button class="primary-button login-submit" type="submit">
+                Entrar <span aria-hidden="true">→</span>
+            </button>
+        </form>
+        <p class="login-help">
+            Problemas de acesso? <a href="/suporte">Consulte o suporte</a>.
+        </p>
+    </div>
+</section>

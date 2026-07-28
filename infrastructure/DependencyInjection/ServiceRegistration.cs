@@ -45,6 +45,12 @@ public static class ServiceRegistration
         ValidateSceneGeneration(sceneGenerationOptions);
         services.Configure<SceneGenerationOptions>(
             configuration.GetSection(SceneGenerationOptions.SectionName));
+        var scriptGenerationOptions = configuration
+            .GetSection(ScriptGenerationOptions.SectionName)
+            .Get<ScriptGenerationOptions>() ?? new ScriptGenerationOptions();
+        ValidateScriptGeneration(scriptGenerationOptions);
+        services.Configure<ScriptGenerationOptions>(
+            configuration.GetSection(ScriptGenerationOptions.SectionName));
         services.AddSingleton<LocalFileStorage>();
         services.AddSingleton<BackgroundMusicPlaylistSelector>();
         services.AddSingleton<IApiCostCalculator, OpenAiCostCalculator>();
@@ -254,26 +260,12 @@ public static class ServiceRegistration
         services.AddSingleton(provider => new ThumbnailComposer(
             provider.GetRequiredService<
                 Microsoft.Extensions.Options.IOptions<ThumbnailOptions>>().Value));
-        services.AddHttpClient<OpenAiThumbnailBriefGenerationService>(client =>
-        {
-            client.BaseAddress = new Uri("https://api.openai.com/v1/");
-            client.Timeout = TimeSpan.FromMinutes(2);
-        }).RemoveAllLoggers();
         services.AddHttpClient<OpenAiThumbnailBackgroundGenerationService>(client =>
         {
             client.BaseAddress = new Uri("https://api.openai.com/v1/");
             client.Timeout = TimeSpan.FromMinutes(3);
         }).RemoveAllLoggers();
-        services.AddScoped<FakeThumbnailBriefGenerationService>();
         services.AddScoped<FakeThumbnailBackgroundGenerationService>();
-        services.AddScoped<IThumbnailBriefGenerationService>(provider =>
-            options.Text.Provider.Equals(
-                "Fake",
-                StringComparison.OrdinalIgnoreCase)
-                ? provider.GetRequiredService<
-                    FakeThumbnailBriefGenerationService>()
-                : provider.GetRequiredService<
-                    OpenAiThumbnailBriefGenerationService>());
         services.AddScoped<IThumbnailBackgroundGenerationService>(provider =>
             options.Background.Provider.Equals(
                 "Fake",
@@ -301,7 +293,13 @@ public static class ServiceRegistration
         var pixabayOptions = configuration
             .GetSection(PixabayOptions.SectionName)
             .Get<PixabayOptions>() ?? new PixabayOptions();
+        var aiOptions = configuration
+            .GetSection(AiProviderOptions.SectionName)
+            .Get<AiProviderOptions>() ?? new AiProviderOptions();
         ValidateStockMedia(stockOptions, pexelsOptions, pixabayOptions);
+        ValidateStockMediaImageFallbackAnimation(
+            stockOptions,
+            aiOptions);
 
         services.Configure<StockMediaOptions>(
             configuration.GetSection(StockMediaOptions.SectionName));
@@ -329,6 +327,9 @@ public static class ServiceRegistration
         services.AddScoped<IStockMediaAssetDownloader>(
             provider => provider.GetRequiredService<StockMediaAssetDownloader>());
         services.AddScoped<IStockMediaService, StockMediaService>();
+        services.AddScoped<
+            IStockMediaImageAnimator,
+            ViduStockMediaImageAnimator>();
         return services;
     }
 
@@ -350,6 +351,11 @@ public static class ServiceRegistration
             Require(options.Speech.ApiKey, "A chave do ElevenLabs não foi configurada.");
             Require(options.Speech.VoiceId, "O VoiceId do ElevenLabs não foi configurado.");
             Require(options.Speech.Model, "O modelo do ElevenLabs não foi configurado.");
+            if (options.Speech.Speed is < 0.7 or > 1.2)
+            {
+                throw new InvalidOperationException(
+                    "AiProviders:Speech:Speed deve ficar entre 0.7 e 1.2.");
+            }
         }
         else if (!Is(options.Speech.Provider, "Fake"))
         {
@@ -430,6 +436,50 @@ public static class ServiceRegistration
         {
             Require(pixabay.ApiKey, "A chave do Pixabay não foi configurada.");
             Require(pixabay.BaseUrl, "A URL base do Pixabay não foi configurada.");
+        }
+    }
+
+    public static void ValidateStockMediaImageFallbackAnimation(
+        StockMediaOptions stockMedia,
+        AiProviderOptions aiProviders)
+    {
+        var animation = stockMedia.ImageFallbackAnimation;
+        if (!stockMedia.Enabled || !animation.Enabled)
+        {
+            return;
+        }
+
+        if (!Is(animation.Provider, "ViduQ2"))
+        {
+            throw new InvalidOperationException(
+                "StockMedia:ImageFallbackAnimation:Provider deve ser ViduQ2.");
+        }
+
+        var video = aiProviders.Video;
+        if (string.IsNullOrWhiteSpace(video.ApiKey))
+        {
+            return;
+        }
+
+        Require(
+            video.ImageToVideoModel,
+            "O modelo image-to-video do Vidu Q2 não foi configurado.");
+        if (video.PollIntervalSeconds <= 0 ||
+            video.TimeoutMinutes <= 0 ||
+            video.MaxDownloadBytes <= 0)
+        {
+            throw new InvalidOperationException(
+                "Os limites de polling, timeout ou download do Vidu Q2 são inválidos.");
+        }
+    }
+
+    public static void ValidateScriptGeneration(
+        ScriptGenerationOptions options)
+    {
+        if (options.WordsPerMinute is < 80 or > 220)
+        {
+            throw new InvalidOperationException(
+                "ScriptGeneration:WordsPerMinute deve ficar entre 80 e 220.");
         }
     }
 
@@ -524,28 +574,6 @@ public static class ServiceRegistration
                 "Os tamanhos de fonte configurados para a thumbnail são inválidos.");
         }
 
-        if (options.Text.Provider.Equals(
-                "OpenAI",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            Require(
-                options.Text.Model,
-                "O modelo da OpenAI para o texto da thumbnail não foi configurado.");
-            if (string.IsNullOrWhiteSpace(options.Text.ApiKey) &&
-                string.IsNullOrWhiteSpace(aiOptions.Text.ApiKey))
-            {
-                throw new InvalidOperationException(
-                    "A chave da OpenAI para o texto da thumbnail não foi configurada.");
-            }
-        }
-        else if (!options.Text.Provider.Equals(
-                     "Fake",
-                     StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                $"Provedor de texto da thumbnail desconhecido: {options.Text.Provider}.");
-        }
-
         if (options.Background.Provider.Equals(
                 "OpenAI",
                 StringComparison.OrdinalIgnoreCase))
@@ -627,6 +655,16 @@ public static class ServiceRegistration
         {
             throw new InvalidOperationException(
                 "Shorts:SimilarityThreshold deve estar entre zero e um.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.RequiredHashtag) &&
+            (!options.RequiredHashtag.Trim().StartsWith('#') ||
+             options.RequiredHashtag.Any(char.IsWhiteSpace) ||
+             options.RequiredHashtag.Trim().Length > 64))
+        {
+            throw new InvalidOperationException(
+                "Shorts:RequiredHashtag deve começar com #, não pode " +
+                "conter espaços e deve ter no máximo 64 caracteres.");
         }
 
         if (options.TargetSceneCount <= 0 ||

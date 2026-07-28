@@ -31,6 +31,8 @@ public sealed class GeneratedScript
     public string Hook { get; set; } = "";
     public string FullNarration { get; set; } = "";
     public string Conclusion { get; set; } = "";
+    public string YouTubeDescription { get; set; } = "";
+    public IReadOnlyList<string> YouTubeHashtags { get; set; } = [];
     public string Provider { get; set; } = "";
     public string Model { get; set; } = "";
 }
@@ -42,9 +44,9 @@ public sealed class SceneGenerationRequest
     public string OriginalQuestion { get; set; } = "";
     public string Script { get; set; } = "";
     public int DesiredDurationSeconds { get; set; } = 60;
-    public int TargetSceneCount { get; set; } = 10;
-    public int MinSceneDurationSeconds { get; set; } = 5;
-    public int MaxSceneDurationSeconds { get; set; } = 8;
+    public int TargetSceneCount { get; set; } = 12;
+    public int MinSceneDurationSeconds { get; set; } = 3;
+    public int MaxSceneDurationSeconds { get; set; } = 6;
     public string VideoFormat { get; set; } = "16:9";
     public string? Model { get; set; }
 }
@@ -57,31 +59,6 @@ public sealed class GeneratedScene
     public string VisualPrompt { get; set; } = "";
     public string Caption { get; set; } = "";
     public int SuggestedVideoDurationSeconds { get; set; }
-}
-
-public sealed class ThumbnailBriefGenerationRequest
-{
-    public Guid ProjectId { get; set; }
-    public int Attempt { get; set; } = 1;
-    public string OriginalQuestion { get; set; } = "";
-    public string VideoTitle { get; set; } = "";
-    public string Script { get; set; } = "";
-    public IReadOnlyList<string> ScenePrompts { get; set; } = [];
-}
-
-public sealed class GeneratedThumbnailBrief
-{
-    public string Question { get; set; } = "";
-    public string Theme { get; set; } = "";
-    public IReadOnlyList<string> VisualElements { get; set; } = [];
-    public IReadOnlyList<string> HighlightedWords { get; set; } = [];
-}
-
-public interface IThumbnailBriefGenerationService
-{
-    Task<GeneratedThumbnailBrief> GenerateAsync(
-        ThumbnailBriefGenerationRequest request,
-        CancellationToken cancellationToken);
 }
 
 public interface ITextToSpeechService
@@ -136,10 +113,13 @@ public sealed class VideoGenerationRequest
     public int Attempt { get; set; } = 1;
     public string Prompt { get; set; } = "";
     public int DurationSeconds { get; set; }
+    public double? TargetDurationSeconds { get; set; }
     public string AspectRatio { get; set; } = "16:9";
     public string Resolution { get; set; } = "1080p";
     public string? FirstFrameImagePath { get; set; }
     public string? Model { get; set; }
+    public IReadOnlyCollection<StockMediaAssetIdentity>
+        ExcludedStockMediaAssets { get; set; } = [];
 }
 
 public sealed class VideoGenerationResult
@@ -165,6 +145,8 @@ public sealed class ImageGenerationRequest
     public Guid SceneId { get; set; }
     public string Prompt { get; set; } = "";
     public string AspectRatio { get; set; } = "16:9";
+    public IReadOnlyCollection<StockMediaAssetIdentity>
+        ExcludedStockMediaAssets { get; set; } = [];
 }
 
 public sealed class ImageGenerationResult
@@ -214,7 +196,6 @@ public sealed class ThumbnailGenerationRequest
     public ThumbnailFormat Format { get; set; } = ThumbnailFormat.YouTube;
     public string OriginalQuestion { get; set; } = "";
     public string VideoTitle { get; set; } = "";
-    public string Script { get; set; } = "";
     public IReadOnlyList<string> ScenePrompts { get; set; } = [];
 }
 
@@ -246,9 +227,29 @@ public interface IYouTubeService
 
     Task<bool> IsConnectedAsync(CancellationToken cancellationToken);
 
+    Task<bool> HasUploadPermissionAsync(
+        CancellationToken cancellationToken);
+
+    Task<bool> HasCommentsPermissionAsync(
+        CancellationToken cancellationToken);
+
+    Task<YouTubeConnectedAccount?> GetConnectedAccountAsync(
+        CancellationToken cancellationToken);
+
     Task<YouTubePublishResult> PublishAsync(
         YouTubePublishRequest request,
         CancellationToken cancellationToken);
+}
+
+public sealed record YouTubeConnectedAccount(
+    string? ChannelId,
+    string? ChannelTitle,
+    string? ThumbnailUrl,
+    bool RequiresReconnect)
+{
+    public bool IsIdentified =>
+        !string.IsNullOrWhiteSpace(ChannelId) &&
+        !string.IsNullOrWhiteSpace(ChannelTitle);
 }
 
 public sealed class YouTubePublishRequest

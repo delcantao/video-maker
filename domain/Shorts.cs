@@ -319,6 +319,10 @@ public interface IManualContentIdeaService
         ContentPriority priority,
         CancellationToken cancellationToken);
 
+    Task<ManualContentIdeaResult> RetryAnalysisAsync(
+        Guid questionId,
+        CancellationToken cancellationToken);
+
     Task<ManualContentIdeaResult> ApproveAsync(
         Guid questionId,
         bool addDespiteDuplicate,

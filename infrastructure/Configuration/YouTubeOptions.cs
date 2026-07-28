@@ -9,6 +9,7 @@ public sealed class YouTubeOptions
     public string ClientSecret { get; set; } = "";
     public string RedirectUri { get; set; } =
         "http://localhost:8080/youtube/oauth/callback";
-    public string PrivacyStatus { get; set; } = "private";
+    public string PrivacyStatus { get; set; } = "public";
+    public bool ContainsSyntheticMedia { get; set; } = true;
     public string CategoryId { get; set; } = "27";
 }

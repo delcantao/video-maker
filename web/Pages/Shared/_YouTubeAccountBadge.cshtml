@@ -1,0 +1,52 @@
+@model YouTubeAccountBadgeViewModel
+@{
+    var account = Model.Account;
+    var channelTitle = account.IsIdentified
+        ? account.ChannelTitle!
+        : "Canal não identificado";
+    var initial = account.IsIdentified
+        ? channelTitle[..1].ToUpperInvariant()
+        : "YT";
+    var channelUrl = account.IsIdentified
+        ? $"https://www.youtube.com/channel/{Uri.EscapeDataString(account.ChannelId!)}"
+        : null;
+}
+<div class="youtube-account-badge @(account.IsIdentified ? "" : "needs-reconnect")"
+     aria-label="@Model.Label: @channelTitle"
+     title="Os próximos envios serão publicados em @channelTitle">
+    @if (!string.IsNullOrWhiteSpace(account.ThumbnailUrl))
+    {
+        <img class="youtube-account-avatar"
+             src="@account.ThumbnailUrl"
+             alt=""
+             width="32"
+             height="32"
+             loading="lazy"
+             referrerpolicy="no-referrer" />
+    }
+    else
+    {
+        <span class="youtube-account-avatar youtube-account-avatar-fallback"
+              aria-hidden="true">@initial</span>
+    }
+    <span class="youtube-account-copy">
+        <span class="youtube-account-label">@Model.Label</span>
+        @if (channelUrl is not null)
+        {
+            <a class="youtube-account-name"
+               href="@channelUrl"
+               target="_blank"
+               rel="noopener noreferrer">@channelTitle</a>
+        }
+        else
+        {
+            <strong class="youtube-account-name">@channelTitle</strong>
+            <span class="youtube-account-id">
+                Reconecte para confirmar o destino dos uploads
+            </span>
+        }
+    </span>
+    <a class="youtube-account-switch" href="@Model.ConnectUrl">
+        @(account.RequiresReconnect ? "Reconectar" : "Trocar")
+    </a>
+</div>

@@ -107,10 +107,16 @@ public sealed class DetailsModel(
         }).ToArray();
         var renderBlockReason = isBusy
             ? ActiveJobsMessage(activeJobs)
-            : RenderReadiness.FindIssue(project.Scenes);
+            : RenderReadiness.FindIssue(
+                project.Scenes,
+                project.BurnSubtitles);
         var canRender = renderBlockReason is null;
         var youTubeConnected = await youTube.IsConnectedAsync(
             cancellationToken);
+        var youTubeAccount = youTubeConnected
+            ? await youTube.GetConnectedAccountAsync(cancellationToken)
+            : null;
+        var youTubeRetry = YouTubeUploadRetryState.From(project);
         var canUploadToYouTube =
             youTube.IsConfigured &&
             youTubeConnected &&
@@ -132,6 +138,7 @@ public sealed class DetailsModel(
             project.UpdatedAt,
             project.LastError,
             project.FinalVideoPath,
+            project.BurnSubtitles,
             project.ThumbnailPath,
             project.ThumbnailQuestion,
             project.ThumbnailProvider,
@@ -142,9 +149,12 @@ public sealed class DetailsModel(
             project.InstagramThumbnailModel,
             youTube.IsConfigured,
             youTubeConnected,
+            youTubeAccount,
             project.YouTubeUrl,
             project.YouTubeThumbnailUploaded,
             project.YouTubeUploadWarning,
+            youTubeRetry.IsRetryable,
+            youTubeRetry.Error,
             canUploadToYouTube,
             project.Script?.FullText,
             providerDiagnostics,

@@ -1,0 +1,66 @@
+@inject IOptions<PublicSiteOptions> SiteOptions
+@{
+    var site = SiteOptions.Value;
+    var title = ViewData["Title"]?.ToString() ?? site.ProjectName;
+    var description = ViewData["Description"]?.ToString()
+        ?? "Aplicação privada para criação e publicação assistida de vídeos educativos.";
+    var canonicalPath = ViewData["CanonicalPath"]?.ToString() ?? "/";
+    var canonicalUrl = site.GetCanonicalUrl(canonicalPath);
+    var robots = ViewData["Robots"]?.ToString() ?? "index, follow";
+}
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="@description" />
+    <meta name="robots" content="@robots" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="pt_BR" />
+    <meta property="og:site_name" content="@site.ProjectName" />
+    <meta property="og:title" content="@title" />
+    <meta property="og:description" content="@description" />
+    <meta property="og:url" content="@canonicalUrl" />
+    <link rel="canonical" href="@canonicalUrl" />
+    <link rel="icon" type="image/svg+xml" href="~/favicon.svg" />
+    <title>@title · @site.ProjectName</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body class="public-body">
+    <header class="public-header">
+        <a class="brand" href="/" aria-label="@site.ProjectName — página inicial">
+            <span class="brand-mark" aria-hidden="true">V</span>
+            <span>@site.ProjectName</span>
+        </a>
+        <nav class="public-nav" aria-label="Navegação institucional">
+            <a href="/">Início</a>
+            <a href="/privacidade">Privacidade</a>
+            <a href="/termos">Termos</a>
+            <a href="/suporte">Suporte</a>
+            @if (User.Identity?.IsAuthenticated == true)
+            {
+                <a class="nav-cta" href="/app">Abrir aplicação</a>
+            }
+            else
+            {
+                <a class="nav-cta" href="/login">Acesso administrativo</a>
+            }
+        </nav>
+    </header>
+    <main class="public-main">
+        @RenderBody()
+    </main>
+    <footer class="public-footer">
+        <div>
+            <a class="footer-brand" href="/">@site.ProjectName</a>
+            <p>Ferramenta privada de automação editorial e publicação de vídeos educativos.</p>
+        </div>
+        <nav aria-label="Links do rodapé">
+            <a href="/privacidade">Política de Privacidade</a>
+            <a href="/termos">Termos de Uso</a>
+            <a href="/suporte">Suporte</a>
+        </nav>
+        <span>Responsável: @site.ResponsibleName</span>
+    </footer>
+</body>
+</html>

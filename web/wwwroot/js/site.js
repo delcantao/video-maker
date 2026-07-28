@@ -1,7 +1,66 @@
 (() => {
     "use strict";
 
+    document.addEventListener("htmx:configRequest", event => {
+        const token = document
+            .querySelector('meta[name="csrf-token"]')
+            ?.getAttribute("content");
+        if (token) {
+            event.detail.headers["X-CSRF-TOKEN"] = token;
+        }
+    });
+
     let workspaceScrollState = null;
+    let workspaceEventSource = null;
+    let workspaceEventUrl = null;
+    let workspaceRefreshScheduled = false;
+    let workspaceRefreshPending = false;
+
+    const scheduleWorkspaceRefresh = () => {
+        if (document.hidden) {
+            workspaceRefreshPending = true;
+            return;
+        }
+
+        if (workspaceRefreshScheduled) {
+            return;
+        }
+
+        workspaceRefreshScheduled = true;
+        window.setTimeout(() => {
+            workspaceRefreshScheduled = false;
+            const workspace = document.getElementById("workspace");
+            if (!(workspace instanceof HTMLElement)) {
+                return;
+            }
+
+            htmx.trigger(workspace, "refresh");
+        }, 120);
+    };
+
+    const connectWorkspaceEvents = () => {
+        const workspace = document.getElementById("workspace");
+        const eventUrl = workspace?.dataset.eventsUrl;
+        if (!eventUrl || typeof EventSource === "undefined") {
+            workspaceEventSource?.close();
+            workspaceEventSource = null;
+            workspaceEventUrl = null;
+            return;
+        }
+
+        if (workspaceEventSource &&
+            workspaceEventUrl === eventUrl &&
+            workspaceEventSource.readyState !== EventSource.CLOSED) {
+            return;
+        }
+
+        workspaceEventSource?.close();
+        workspaceEventUrl = eventUrl;
+        workspaceEventSource = new EventSource(eventUrl);
+        workspaceEventSource.addEventListener(
+            "workspace",
+            scheduleWorkspaceRefresh);
+    };
 
     document.addEventListener("htmx:beforeSwap", event => {
         const target = event.detail?.target;
@@ -38,6 +97,7 @@
         requestAnimationFrame(() => {
             const timeline = document.querySelector("#workspace .timeline");
             if (!(timeline instanceof HTMLElement)) {
+                connectWorkspaceEvents();
                 return;
             }
 
@@ -46,7 +106,15 @@
             timeline.scrollLeft = state.wasAtEnd
                 ? maximumScrollLeft
                 : Math.min(state.scrollLeft, maximumScrollLeft);
+            connectWorkspaceEvents();
         });
+    });
+
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && workspaceRefreshPending) {
+            workspaceRefreshPending = false;
+            scheduleWorkspaceRefresh();
+        }
     });
 
     document.addEventListener("htmx:responseError", event => {
@@ -67,4 +135,10 @@
 
         window.alert(message);
     });
+
+    window.addEventListener("beforeunload", () => {
+        workspaceEventSource?.close();
+    });
+
+    connectWorkspaceEvents();
 })();

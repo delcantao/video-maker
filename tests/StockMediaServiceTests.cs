@@ -100,7 +100,7 @@ public sealed class StockMediaServiceTests
         var video = Asset("Pexels", "video") with
         {
             MediaType = StockMediaType.Video,
-            Duration = TimeSpan.FromSeconds(6),
+            Duration = TimeSpan.FromSeconds(7),
             Rank = 2
         };
         var provider = StubProvider.Returning("Pexels", image, video);
@@ -174,6 +174,93 @@ public sealed class StockMediaServiceTests
         await service.FindMediaAsync(Request());
 
         Assert.Equal(1, pexels.CallCount);
+    }
+
+    [Fact]
+    public async Task RegenerationExcludesCurrentAssetWithoutBypassingCache()
+    {
+        var current = Asset("Pexels", "current");
+        var alternative = Asset("Pexels", "alternative") with { Rank = 2 };
+        var pexels = StubProvider.Returning(
+            "Pexels",
+            current,
+            alternative);
+        var service = CreateService([pexels]);
+
+        var first = await service.FindMediaAsync(Request());
+        var regenerated = await service.FindMediaAsync(
+            Request() with
+            {
+                ExcludedAssets =
+                [
+                    new StockMediaAssetIdentity(
+                        current.Provider,
+                        current.ProviderAssetId)
+                ]
+            });
+
+        Assert.Equal("current", first?.ProviderAssetId);
+        Assert.Equal("alternative", regenerated?.ProviderAssetId);
+        Assert.Equal(1, pexels.CallCount);
+    }
+
+    [Fact]
+    public async Task VideoSelectionPrefersDurationClosestToTarget()
+    {
+        var provider = StubProvider.Returning(
+            "Pexels",
+            Asset("Pexels", "too-short") with
+            {
+                Duration = TimeSpan.FromSeconds(10),
+                Rank = 1
+            },
+            Asset("Pexels", "close-short") with
+            {
+                Duration = TimeSpan.FromSeconds(11),
+                Rank = 2
+            },
+            Asset("Pexels", "closest") with
+            {
+                Duration = TimeSpan.FromSeconds(12.8),
+                Rank = 3
+            },
+            Asset("Pexels", "long") with
+            {
+                Duration = TimeSpan.FromSeconds(20),
+                Rank = 4
+            });
+        var service = CreateService([provider]);
+
+        var result = await service.FindMediaAsync(
+            Request() with { TargetDurationSeconds = 12.2 });
+
+        Assert.Equal("closest", result?.ProviderAssetId);
+    }
+
+    [Fact]
+    public async Task ProviderWithOnlyShortVideosFallsBackToNextProvider()
+    {
+        var pexels = StubProvider.Returning(
+            "Pexels",
+            Asset("Pexels", "short") with
+            {
+                Duration = TimeSpan.FromSeconds(10)
+            });
+        var pixabay = StubProvider.Returning(
+            "Pixabay",
+            Asset("Pixabay", "long-enough") with
+            {
+                Duration = TimeSpan.FromSeconds(13)
+            });
+        var service = CreateService([pexels, pixabay]);
+
+        var result = await service.FindMediaAsync(
+            Request() with { TargetDurationSeconds = 12.2 });
+
+        Assert.Equal("Pixabay", result?.Provider);
+        Assert.Equal("long-enough", result?.ProviderAssetId);
+        Assert.Equal(1, pexels.CallCount);
+        Assert.Equal(1, pixabay.CallCount);
     }
 
     [Fact]

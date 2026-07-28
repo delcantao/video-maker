@@ -20,6 +20,7 @@ public sealed partial class ShortsAutomationService(
     IOptions<ShortsOptions> options,
     ILogger<ShortsAutomationService> logger) : IShortsAutomationService
 {
+    private const int MaximumCommentErrorLength = 500;
     private readonly ShortsOptions _options = options.Value;
 
     public async Task<int> ImportCommentsAsync(
@@ -105,7 +106,9 @@ public sealed partial class ShortsAutomationService(
             catch (Exception exception)
             {
                 comment.Status = CommentProcessingStatus.Error;
-                comment.RejectionReason = UserMessage(exception);
+                comment.RejectionReason = Truncate(
+                    UserMessage(exception),
+                    MaximumCommentErrorLength);
                 comment.UpdatedAt = DateTimeOffset.UtcNow;
                 logger.LogError(
                     exception,
@@ -227,10 +230,22 @@ public sealed partial class ShortsAutomationService(
     public async Task<ShortsCycleResult> RunCycleAsync(
         CancellationToken cancellationToken)
     {
-        var imported = await ContinueAfterFailureAsync(
-            "importação de comentários",
-            ImportCommentsAsync,
-            cancellationToken);
+        var canImportComments =
+            !comments.ProviderName.Equals(
+                "YouTube",
+                StringComparison.OrdinalIgnoreCase) ||
+            await youTube.HasCommentsPermissionAsync(cancellationToken);
+        var imported = canImportComments
+            ? await ContinueAfterFailureAsync(
+                "importação de comentários",
+                ImportCommentsAsync,
+                cancellationToken)
+            : 0;
+        if (!canImportComments)
+        {
+            logger.LogDebug(
+                "Importação automática de comentários pausada até a conta do YouTube conceder a permissão específica.");
+        }
         var questions = await ContinueAfterFailureAsync(
             "análise de perguntas",
             ProcessCommentsAsync,
@@ -277,9 +292,10 @@ public sealed partial class ShortsAutomationService(
         Comment comment,
         CancellationToken cancellationToken)
     {
-        var normalized = Normalize(comment.Text);
+        var questionText = CleanQuestionText(comment.Text);
+        var normalized = Normalize(questionText);
         var embeddingResult = await embeddings.GenerateAsync(
-            comment.Text.Trim(),
+            questionText,
             cancellationToken);
         var nearest = await FindNearestAsync(
             embeddingResult.Provider,
@@ -306,7 +322,7 @@ public sealed partial class ShortsAutomationService(
         {
             cluster = new QuestionCluster
             {
-                ConsolidatedQuestion = comment.Text.Trim(),
+                ConsolidatedQuestion = questionText,
                 PeopleCount = 0,
                 NoveltyScore = 1
             };
@@ -318,8 +334,8 @@ public sealed partial class ShortsAutomationService(
             Cluster = cluster,
             DuplicateOfQuestion = duplicateOf,
             Source = ContentSource.YouTubeComment,
-            RawInput = comment.Text.Trim(),
-            Text = comment.Text.Trim(),
+            RawInput = questionText,
+            Text = questionText,
             NormalizedText = normalized,
             Status = isDuplicate
                 ? QuestionStatus.Duplicate
@@ -327,8 +343,8 @@ public sealed partial class ShortsAutomationService(
             DuplicateSimilarity = isDuplicate
                 ? nearest!.Similarity
                 : null,
-            RelevanceScore = CalculateRelevance(comment.Text),
-            GeneralInterestScore = CalculateGeneralInterest(comment.Text)
+            RelevanceScore = CalculateRelevance(questionText),
+            GeneralInterestScore = CalculateGeneralInterest(questionText)
         };
         question.Embedding = new Embedding
         {
@@ -407,10 +423,17 @@ public sealed partial class ShortsAutomationService(
                 cancellationToken);
             var related = cluster.Questions
                 .SelectMany(item => item.Comments)
-                .Select(item => item.Text.Trim())
+                .Select(item => CleanQuestionText(item.Text))
+                .Where(item => item.Length > 0)
                 .Distinct()
                 .Take(12)
                 .ToArray();
+            var desiredDuration = SceneDurationPlanner.ClampDesiredDuration(
+                primaryQuestion.SuggestedDurationSeconds ??
+                _options.DesiredDurationSeconds,
+                _options.TargetSceneCount,
+                _options.MinSceneDurationSeconds,
+                _options.MaxSceneDurationSeconds);
             var project = new VideoProject
             {
                 CharacterId = character.Id,
@@ -433,9 +456,8 @@ public sealed partial class ShortsAutomationService(
                 AspectRatio = _options.AspectRatio,
                 OutputWidth = _options.Width,
                 OutputHeight = _options.Height,
-                DesiredDurationSeconds =
-                    primaryQuestion.SuggestedDurationSeconds ??
-                    _options.DesiredDurationSeconds,
+                BurnSubtitles = _options.BurnSubtitles,
+                DesiredDurationSeconds = desiredDuration,
                 TargetSceneCount = _options.TargetSceneCount,
                 MinSceneDurationSeconds =
                     _options.MinSceneDurationSeconds,
@@ -502,32 +524,67 @@ public sealed partial class ShortsAutomationService(
             .Include(item => item.Publications)
             .Where(item =>
                 item.ProjectId != null &&
-                item.Status != GeneratedVideoStatus.Published &&
-                item.Status != GeneratedVideoStatus.Failed)
+                item.Status != GeneratedVideoStatus.Published)
             .ToListAsync(cancellationToken);
         var changed = 0;
         foreach (var video in items)
         {
             var project = video.Project!;
-            if (project.Status == ProjectStatus.Error)
+            if (project.Jobs.Any(item =>
+                    item.Status is JobStatus.Pending or
+                        JobStatus.Running))
             {
-                video.Status = GeneratedVideoStatus.Failed;
-                video.Error = project.LastError;
-                video.CompletedAt = DateTimeOffset.UtcNow;
-                video.QuestionCluster.Status = QuestionClusterStatus.Failed;
-                changed++;
                 continue;
             }
 
+            if (project.Status == ProjectStatus.Error)
+            {
+                if (video.Status != GeneratedVideoStatus.Failed ||
+                    video.Error != project.LastError)
+                {
+                    video.Status = GeneratedVideoStatus.Failed;
+                    video.Error = project.LastError;
+                    video.CompletedAt = DateTimeOffset.UtcNow;
+                    video.QuestionCluster.Status =
+                        QuestionClusterStatus.Failed;
+                    changed++;
+                }
+                continue;
+            }
+
+            if (video.Status == GeneratedVideoStatus.Failed)
+            {
+                video.Status = project.Status switch
+                {
+                    ProjectStatus.Rendering =>
+                        GeneratedVideoStatus.Rendering,
+                    ProjectStatus.Publishing =>
+                        GeneratedVideoStatus.Publishing,
+                    ProjectStatus.Completed =>
+                        GeneratedVideoStatus.ReadyToPublish,
+                    _ =>
+                        GeneratedVideoStatus.Generating
+                };
+                video.Error = null;
+                video.CompletedAt = null;
+                video.QuestionCluster.Status =
+                    QuestionClusterStatus.Processing;
+                changed++;
+            }
+
             if (project.Status == ProjectStatus.WaitingApproval &&
-                RenderReadiness.FindIssue(project.Scenes) is null &&
+                RenderReadiness.FindIssue(
+                    project.Scenes,
+                    project.BurnSubtitles) is null &&
                 !HasActiveJob(project, JobType.Render))
             {
-                project.Jobs.Add(new ProjectJob
+                var renderJob = new ProjectJob
                 {
                     ProjectId = project.Id,
                     Type = JobType.Render
-                });
+                };
+                db.Jobs.Add(renderJob);
+                project.Jobs.Add(renderJob);
                 project.Status = ProjectStatus.Rendering;
                 video.Status = GeneratedVideoStatus.Rendering;
                 changed++;
@@ -541,13 +598,16 @@ public sealed partial class ShortsAutomationService(
                 video.Status = GeneratedVideoStatus.ReadyToPublish;
                 if (_options.AutoPublish &&
                     await youTube.IsConnectedAsync(cancellationToken) &&
+                    await youTube.HasUploadPermissionAsync(cancellationToken) &&
                     !HasActiveJob(project, JobType.UploadYouTube))
                 {
-                    project.Jobs.Add(new ProjectJob
+                    var uploadJob = new ProjectJob
                     {
                         ProjectId = project.Id,
                         Type = JobType.UploadYouTube
-                    });
+                    };
+                    db.Jobs.Add(uploadJob);
+                    project.Jobs.Add(uploadJob);
                     project.Status = ProjectStatus.Publishing;
                     video.Status = GeneratedVideoStatus.Publishing;
                 }
@@ -581,13 +641,15 @@ public sealed partial class ShortsAutomationService(
                     usage.EstimatedCost + embeddingCost;
                 video.Status = GeneratedVideoStatus.Published;
                 video.Error = null;
-                video.Publications.Add(new Publication
+                var publication = new Publication
                 {
                     GeneratedVideoId = video.Id,
                     ExternalVideoId = project.YouTubeVideoId,
                     Url = project.YouTubeUrl ?? "",
                     PublishedAt = now
-                });
+                };
+                db.Publications.Add(publication);
+                video.Publications.Add(publication);
                 video.QuestionCluster.Status =
                     QuestionClusterStatus.Published;
                 foreach (var question in video.QuestionCluster.Questions)
@@ -610,7 +672,28 @@ public sealed partial class ShortsAutomationService(
                 video.QuestionCluster.UpdatedAt = now;
             }
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException exception)
+            {
+                foreach (var entry in exception.Entries)
+                {
+                    logger.LogError(
+                        "Conflito ao sincronizar Shorts em {Entity}, estado {State}, chave {Key}.",
+                        entry.Metadata.ClrType.Name,
+                        entry.State,
+                        string.Join(
+                            ", ",
+                            entry.Properties
+                                .Where(property => property.Metadata.IsPrimaryKey())
+                                .Select(property =>
+                                    $"{property.Metadata.Name}={property.CurrentValue}")));
+                }
+
+                throw;
+            }
         }
 
         return changed;
@@ -618,7 +701,13 @@ public sealed partial class ShortsAutomationService(
 
     private string? GetRejectionReason(Comment comment)
     {
-        var text = comment.Text.Trim();
+        if (!HasRequiredHashtag(comment.Text))
+        {
+            return $"Use a hashtag {_options.RequiredHashtag.Trim()} " +
+                   "para enviar uma pergunta.";
+        }
+
+        var text = CleanQuestionText(comment.Text);
         if (comment.LikeCount < _options.MinimumLikes)
         {
             return "Abaixo da quantidade mínima de likes.";
@@ -655,8 +744,43 @@ public sealed partial class ShortsAutomationService(
             return "Não foi detectada uma pergunta.";
         }
 
+        if (IsContextDependentQuestion(normalized))
+        {
+            return "Pergunta vaga: informe claramente o assunto, sem " +
+                   "depender do contexto do vídeo.";
+        }
+
         return null;
     }
+
+    private bool HasRequiredHashtag(string text)
+    {
+        var hashtag = _options.RequiredHashtag.Trim();
+        return hashtag.Length == 0 ||
+               CommentHashtagRegex().Matches(text)
+                   .Any(match =>
+                       Normalize(match.Value) == Normalize(hashtag));
+    }
+
+    private string CleanQuestionText(string text)
+    {
+        var hashtag = _options.RequiredHashtag.Trim();
+        var withoutHashtag = hashtag.Length == 0
+            ? text
+            : CommentHashtagRegex().Replace(
+                text,
+                match => Normalize(match.Value) == Normalize(hashtag)
+                    ? " "
+                    : match.Value);
+        return WhitespaceRegex()
+            .Replace(withoutHashtag, " ")
+            .Trim(' ', '-', '–', '—', '|', ':', ';');
+    }
+
+    private static bool IsContextDependentQuestion(string normalized) =>
+        ContextReferenceRegex().IsMatch(normalized) ||
+        VagueQuestionRegex().IsMatch(normalized) ||
+        VagueAiAuthorshipRegex().IsMatch(normalized);
 
     private async Task<NearestQuestion?> FindNearestAsync(
         string provider,
@@ -684,17 +808,24 @@ public sealed partial class ShortsAutomationService(
                 .FirstOrDefault();
         }
 
-        return await db.Embeddings
+        var nearest = await db.Embeddings
             .AsNoTracking()
             .Where(item =>
                 item.Dimensions == dimensions &&
                 item.Provider == provider &&
                 item.Model == model)
-            .Select(item => new NearestQuestion(
+            .OrderBy(item => item.Values.CosineDistance(vector))
+            .Select(item => new
+            {
                 item.QuestionId,
-                1 - item.Values.CosineDistance(vector)))
-            .OrderByDescending(item => item.Similarity)
+                Distance = item.Values.CosineDistance(vector)
+            })
             .FirstOrDefaultAsync(cancellationToken);
+        return nearest is null
+            ? null
+            : new NearestQuestion(
+                nearest.QuestionId,
+                1 - nearest.Distance);
     }
 
     private static double CosineSimilarity(
@@ -841,7 +972,7 @@ public sealed partial class ShortsAutomationService(
         };
     }
 
-    private static string BuildGenerationNotes(
+    private string BuildGenerationNotes(
         Question primaryQuestion,
         QuestionCluster cluster,
         IReadOnlyCollection<string> related)
@@ -868,13 +999,18 @@ public sealed partial class ShortsAutomationService(
         var commentsText = related.Count == 0
             ? "nenhum comentário adicional"
             : string.Join(" | ", related);
+        var callToAction = string.IsNullOrWhiteSpace(
+            _options.RequiredHashtag)
+            ? "\"Tem alguma pergunta? Deixe aqui nos comentários que ela " +
+              "pode aparecer no próximo vídeo.\""
+            : $"\"Tem alguma pergunta? Deixe nos comentários com " +
+              $"{_options.RequiredHashtag.Trim()}. Ela pode aparecer no " +
+              "próximo vídeo.\"";
         return
             $"Esta pergunta representa {cluster.PeopleCount} pessoa(s). " +
             $"Comentários relacionados: {commentsText}. " +
             "Crie um Short objetivo com gancho forte já na primeira frase. " +
-            "Ao final, inclua naturalmente este CTA: " +
-            "\"Tem alguma pergunta? Deixe aqui nos comentários que ela pode " +
-            "aparecer no próximo vídeo.\"";
+            $"Ao final, inclua naturalmente este CTA: {callToAction}";
     }
 
     private static string Normalize(string value)
@@ -926,6 +1062,25 @@ public sealed partial class ShortsAutomationService(
 
     [GeneratedRegex(@"(.)\1{7,}")]
     private static partial Regex RepeatedCharactersRegex();
+
+    [GeneratedRegex(@"(?<![\p{L}\p{N}_])#[\p{L}\p{N}_]+")]
+    private static partial Regex CommentHashtagRegex();
+
+    [GeneratedRegex(
+        @"^(isso|isto|aquilo|esse|essa|esses|essas|ele|ela|eles|elas)\b")]
+    private static partial Regex ContextReferenceRegex();
+
+    [GeneratedRegex(
+        @"^(sera que )?(e|foi|era|sao|eram|parece|aconteceu|funciona|" +
+        @"pode|pode ser|tem|existe)( (realmente )?(ia|" +
+        @"inteligencia artificial|real|verdade|mesmo|possivel)" +
+        @"( mesmo)?)?$")]
+    private static partial Regex VagueQuestionRegex();
+
+    [GeneratedRegex(
+        @"^(sera que )?(e|foi|era) (feito|feita|criado|criada|gerado|" +
+        @"gerada) por (ia|inteligencia artificial)( mesmo)?$")]
+    private static partial Regex VagueAiAuthorshipRegex();
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();

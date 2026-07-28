@@ -155,6 +155,14 @@ public sealed class IndexModel(
                 token),
             cancellationToken);
 
+    public Task<IActionResult> OnPostRetryAsync(
+        Guid id,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(
+            id,
+            token => ideas.RetryAnalysisAsync(id, token),
+            cancellationToken);
+
     private async Task<IActionResult> ExecuteAsync(
         Guid id,
         Func<CancellationToken, Task<ManualContentIdeaResult>> operation,
@@ -283,6 +291,7 @@ public sealed class IndexModel(
             question.ProcessingError,
             question.CreatedBy,
             question.CreatedAt,
+            question.UpdatedAt,
             generated?.ProjectId,
             generated?.Publications
                 .OrderByDescending(item => item.PublishedAt)
@@ -367,6 +376,7 @@ public sealed record ContentIdeaDetails(
     string? Error,
     string? CreatedBy,
     DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
     Guid? ProjectId,
     string? PublishedUrl)
 {
@@ -374,4 +384,10 @@ public sealed record ContentIdeaDetails(
         ProjectId is null &&
         Status is not QuestionStatus.Selected and
             not QuestionStatus.Answered;
+
+    public bool CanRetryAnalysis =>
+        ProjectId is null &&
+        (Status == QuestionStatus.Failed ||
+         Status == QuestionStatus.Analyzing &&
+         UpdatedAt < DateTimeOffset.UtcNow.AddMinutes(-2));
 }

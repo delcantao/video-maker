@@ -238,14 +238,21 @@ public sealed class StockMediaService(
             StockMediaQuery.NormalizeOrientation(request.Orientation) == "vertical";
         var minimumWidth = vertical ? _options.MinimumHeight : _options.MinimumWidth;
         var minimumHeight = vertical ? _options.MinimumWidth : _options.MinimumHeight;
+        var excludedAssets = request.ExcludedAssets
+            .Select(AssetKey)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         return assets
             .Where(asset =>
                 Uri.TryCreate(asset.SourceUrl, UriKind.Absolute, out _) &&
-                Uri.TryCreate(asset.DownloadUrl, UriKind.Absolute, out _))
+                Uri.TryCreate(asset.DownloadUrl, UriKind.Absolute, out _) &&
+                !excludedAssets.Contains(AssetKey(asset)) &&
+                HasUsableDuration(asset, request))
             .Select(asset => new
             {
                 Asset = asset,
+                DurationDifference = DurationDifference(asset, request),
+                IsShorterThanTarget = IsShorterThanTarget(asset, request),
                 Score = Score(
                     asset,
                     request,
@@ -253,12 +260,66 @@ public sealed class StockMediaService(
                     minimumWidth,
                     minimumHeight)
             })
-            .OrderByDescending(item => item.Score)
+            .OrderBy(item => item.DurationDifference)
+            .ThenBy(item => item.IsShorterThanTarget)
+            .ThenByDescending(item => item.Score)
             .ThenBy(item => item.Asset.Rank)
             .ThenBy(item => item.Asset.ProviderAssetId, StringComparer.Ordinal)
             .Select(item => item.Asset)
             .FirstOrDefault();
     }
+
+    private static bool HasUsableDuration(
+        StockMediaAsset asset,
+        StockMediaSearchRequest request)
+    {
+        if (asset.MediaType != StockMediaType.Video ||
+            request.TargetDurationSeconds is not > 0)
+        {
+            return true;
+        }
+
+        return asset.Duration is not null &&
+               asset.Duration.Value.TotalSeconds > 0 &&
+               asset.Duration.Value.TotalSeconds +
+               RenderReadiness.DurationToleranceSeconds >=
+               request.TargetDurationSeconds.Value;
+    }
+
+    private static double DurationDifference(
+        StockMediaAsset asset,
+        StockMediaSearchRequest request)
+    {
+        if (request.PreferredType != StockMediaType.Video ||
+            request.TargetDurationSeconds is not > 0)
+        {
+            return 0;
+        }
+
+        return asset.MediaType == StockMediaType.Video &&
+               asset.Duration is not null
+            ? Math.Abs(
+                asset.Duration.Value.TotalSeconds -
+                request.TargetDurationSeconds.Value)
+            : double.MaxValue;
+    }
+
+    private static bool IsShorterThanTarget(
+        StockMediaAsset asset,
+        StockMediaSearchRequest request) =>
+        asset.MediaType == StockMediaType.Video &&
+        request.TargetDurationSeconds is > 0 &&
+        asset.Duration is not null &&
+        asset.Duration.Value.TotalSeconds <
+        request.TargetDurationSeconds.Value;
+
+    private static string AssetKey(StockMediaAsset asset) =>
+        AssetKey(new StockMediaAssetIdentity(
+            asset.Provider,
+            asset.ProviderAssetId));
+
+    private static string AssetKey(StockMediaAssetIdentity asset) =>
+        $"{asset.Provider.Trim()}:{asset.ProviderAssetId.Trim()}";
 
     private static double Score(
         StockMediaAsset asset,
@@ -276,16 +337,6 @@ public sealed class StockMediaService(
             {
                 score += 1_000;
             }
-        }
-
-        if (asset.MediaType == StockMediaType.Video &&
-            request.TargetDurationSeconds is > 0 &&
-            asset.Duration is not null)
-        {
-            var difference = Math.Abs(
-                asset.Duration.Value.TotalSeconds -
-                request.TargetDurationSeconds.Value);
-            score += Math.Max(0, 500 - difference * 40);
         }
 
         score += Math.Max(0, 100 - asset.Rank);

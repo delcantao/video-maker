@@ -56,6 +56,9 @@ public static class ApiEndpoints
             (Guid id, VideoMakerDbContext db, CancellationToken token) =>
                 QueueProjectJobAsync(id, JobType.Render, db, token));
         endpoints.MapPost(
+            "/projects/{id:guid}/render-options",
+            UpdateRenderOptionsAsync);
+        endpoints.MapPost(
             "/projects/{id:guid}/upload-youtube",
             QueueYouTubeUploadAsync);
         endpoints.MapPost(
@@ -130,6 +133,7 @@ public static class ApiEndpoints
                 : input.Title.Trim()[..Math.Min(input.Title.Trim().Length, 160)],
             OriginalQuestion = question,
             CharacterId = input.CharacterId,
+            BurnSubtitles = input.BurnSubtitles,
             Status = ProjectStatus.Generating,
             ProgressPercent = 2
         };
@@ -313,7 +317,9 @@ public static class ApiEndpoints
                 .Include(x => x.Assets)
                 .Where(x => x.ProjectId == projectId)
                 .ToListAsync(cancellationToken);
-            var issue = RenderReadiness.FindIssue(scenes);
+            var issue = RenderReadiness.FindIssue(
+                scenes,
+                project.BurnSubtitles);
             if (issue is not null)
             {
                 return Results.Conflict(new { error = issue });
@@ -357,10 +363,59 @@ public static class ApiEndpoints
             project.YouTubeUploadWarning = null;
         }
 
+        if (type == JobType.UploadYouTube)
+        {
+            var generatedShort = await db.GeneratedVideos
+                .SingleOrDefaultAsync(
+                    item => item.ProjectId == projectId,
+                    cancellationToken);
+            if (generatedShort is not null)
+            {
+                generatedShort.Status = GeneratedVideoStatus.Publishing;
+                generatedShort.Error = null;
+                generatedShort.CompletedAt = null;
+                generatedShort.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
+
         project.LastError = null;
         project.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         return Results.Accepted(value: new { job.Id, Status = job.Status.ToString() });
+    }
+
+    private static async Task<IResult> UpdateRenderOptionsAsync(
+        Guid id,
+        HttpRequest request,
+        VideoMakerDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var input = await ReadRenderOptionsRequestAsync(
+            request,
+            cancellationToken);
+        if (input is null)
+        {
+            return Results.BadRequest(new
+            {
+                error = "Informe se as legendas devem aparecer no vídeo."
+            });
+        }
+
+        var project = await db.Projects.SingleOrDefaultAsync(
+            item => item.Id == id,
+            cancellationToken);
+        if (project is null)
+        {
+            return Results.NotFound();
+        }
+
+        project.BurnSubtitles = input.BurnSubtitles;
+        project.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+
+        return request.Headers.ContainsKey("HX-Request")
+            ? Results.NoContent()
+            : Results.Ok(new { project.Id, project.BurnSubtitles });
     }
 
     private static async Task<IResult> QueueYouTubeUploadAsync(
@@ -383,6 +438,15 @@ public static class ApiEndpoints
             return Results.Conflict(new
             {
                 error = "Conecte uma conta do YouTube antes de publicar."
+            });
+        }
+
+        if (!await youTube.HasUploadPermissionAsync(cancellationToken))
+        {
+            return Results.Conflict(new
+            {
+                error =
+                    "A conta conectada não autorizou o envio de vídeos. Reconecte a conta e permita uploads no YouTube."
             });
         }
 
@@ -631,7 +695,8 @@ public static class ApiEndpoints
             return new CreateProjectRequest(
                 form["question"].ToString(),
                 form["title"].ToString(),
-                characterId);
+                characterId,
+                ReadFormBoolean(form["burnSubtitles"]));
         }
 
         return await JsonSerializer.DeserializeAsync<CreateProjectRequest>(
@@ -639,6 +704,32 @@ public static class ApiEndpoints
             RequestJsonOptions,
             cancellationToken);
     }
+
+    private static async Task<UpdateRenderOptionsRequest?>
+        ReadRenderOptionsRequestAsync(
+            HttpRequest request,
+            CancellationToken cancellationToken)
+    {
+        if (request.HasFormContentType)
+        {
+            var form = await request.ReadFormAsync(cancellationToken);
+            return new UpdateRenderOptionsRequest(
+                ReadFormBoolean(form["burnSubtitles"]));
+        }
+
+        return await JsonSerializer.DeserializeAsync<UpdateRenderOptionsRequest>(
+            request.Body,
+            RequestJsonOptions,
+            cancellationToken);
+    }
+
+    private static bool ReadFormBoolean(
+        Microsoft.Extensions.Primitives.StringValues values) =>
+        values.Any(value =>
+            value is not null &&
+            (value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+             value.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+             value == "1"));
 
     private static async Task<UpdateSceneRequest?> ReadSceneRequestAsync(
         HttpRequest request,
@@ -719,7 +810,10 @@ public static class ApiEndpoints
     private sealed record CreateProjectRequest(
         string Question,
         string? Title,
-        Guid? CharacterId);
+        Guid? CharacterId,
+        bool BurnSubtitles);
+
+    private sealed record UpdateRenderOptionsRequest(bool BurnSubtitles);
 
     private sealed record UpdateSceneRequest(
         string? Narration,

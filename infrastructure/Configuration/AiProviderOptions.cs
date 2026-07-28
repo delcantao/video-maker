@@ -29,6 +29,7 @@ public sealed class SpeechProviderOptions
     public double SimilarityBoost { get; set; } = 0.8;
     public double Style { get; set; } = 0.2;
     public bool SpeakerBoost { get; set; } = true;
+    public double Speed { get; set; } = 1.08;
 }
 
 public sealed class VideoProviderOptions

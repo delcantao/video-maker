@@ -23,11 +23,14 @@ public static class RenderReadiness
         var audio = scene.AudioDurationSeconds.Value.ToString("0.0", culture);
         var video = scene.VideoDurationSeconds.Value.ToString("0.0", culture);
         return $"A narração dura {audio}s, mas o vídeo dura {video}s. " +
-               "Encurte a narração e gere o áudio novamente ou gere outro " +
-               "visual com duração suficiente.";
+               "Gere outro visual para buscar uma duração compatível sem " +
+               "refazer o áudio. Encurte a narração somente se não houver " +
+               "outro visual disponível.";
     }
 
-    public static string? FindIssue(IReadOnlyCollection<Scene> scenes)
+    public static string? FindIssue(
+        IReadOnlyCollection<Scene> scenes,
+        bool requireSubtitles)
     {
         if (scenes.Count == 0)
         {
@@ -54,7 +57,8 @@ public static class RenderReadiness
                 return $"Gere novamente a narração da cena {scene.Order}.";
             }
 
-            if (!scene.Assets.Any(asset => asset.Type == AssetType.Subtitle))
+            if (requireSubtitles &&
+                !scene.Assets.Any(asset => asset.Type == AssetType.Subtitle))
             {
                 return $"Gere novamente a narração da cena {scene.Order} para criar a legenda.";
             }

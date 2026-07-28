@@ -13,11 +13,16 @@ public sealed class OpenAiTextGenerationService(
     HttpClient httpClient,
     IOptions<AiProviderOptions> aiOptions,
     IOptions<WorkerOptions> workerOptions,
-    IVideoApiUsageTracker? usageTracker = null) : ITextGenerationService
+    IVideoApiUsageTracker? usageTracker = null,
+    IOptions<ScriptGenerationOptions>? scriptOptions = null)
+    : ITextGenerationService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly TextProviderOptions _options = aiOptions.Value.Text;
     private readonly int _maxAttempts = Math.Max(1, workerOptions.Value.MaxAttempts);
+    private readonly int _wordsPerMinute =
+        scriptOptions?.Value.WordsPerMinute ??
+        new ScriptGenerationOptions().WordsPerMinute;
 
     private readonly string[] _generalScriptRules =
     [
@@ -25,7 +30,11 @@ public sealed class OpenAiTextGenerationService(
         "- Explique assuntos complexos de forma clara, mas sem infantilizar.",
         "- Produza texto natural para narração, não texto com aparência de artigo.",
         "- Escreva frases confortáveis de pronunciar em voz alta.",
+        "- Mantenha uma cadência ágil e direta, sem soar apressado ou artificial.",
+        "- Prefira frases de 8 a 16 palavras e use frases maiores somente quando forem indispensáveis à clareza.",
         "- Evite frases excessivamente longas, listas extensas e excesso de orações subordinadas.",
+        "- Elimine frases de enchimento, recapitulações desnecessárias e transições como “para entender isso”, “mas antes” ou “vale lembrar” quando não acrescentarem informação.",
+        "- Prefira pontos finais a reticências, travessões longos e pontuação que provoque pausas excessivas na narração.",
         "- Varie o tamanho das frases para manter um ritmo natural.",
         "- Use transições naturais entre as partes do raciocínio.",
         "- Adapte profundidade, vocabulário e ritmo ao público-alvo informado.",
@@ -36,6 +45,8 @@ public sealed class OpenAiTextGenerationService(
     [
         "- Estruture o roteiro com começo, meio e fim claramente perceptíveis, mas sem escrever títulos como introdução, desenvolvimento ou conclusão.",
         "- Na introdução, apresente a ideia central, uma pergunta provocativa, um conflito ou um fato relevante que desperte curiosidade.",
+        "- A primeira frase deve funcionar como gancho, ter no máximo 14 palavras e ser confortável de narrar em 2 a 3 segundos.",
+        "- Entregue informação relevante imediatamente; não adie a resposta apenas para criar suspense.",
         "- A introdução deve contextualizar rapidamente o assunto e deixar claro o que será explicado.",
         "- Evite introduções genéricas como “No vídeo de hoje”, “Você já parou para pensar” ou “Neste conteúdo vamos explorar”.",
         "- No desenvolvimento, construa a explicação em uma sequência lógica.",
@@ -63,7 +74,9 @@ public sealed class OpenAiTextGenerationService(
         CancellationToken cancellationToken)
     {
         var desiredWords = Math.Clamp(
-            (int)Math.Round(request.DesiredDurationSeconds / 60d * 145),
+            (int)Math.Round(
+                request.DesiredDurationSeconds / 60d *
+                _wordsPerMinute),
             80,
             1_200);
 
@@ -81,10 +94,18 @@ public sealed class OpenAiTextGenerationService(
 
             Produza um roteiro completo que responda à pergunta original.
 
+            Na mesma resposta, crie também o título definitivo do vídeo no campo
+            `title`. Esse título será reutilizado diretamente no YouTube e sobre
+            a thumbnail, sem uma segunda geração de texto.
+
+            Crie também uma descrição curta para o YouTube e hashtags relacionadas
+            ao tema nos campos `youtube_description` e `youtube_hashtags`. Esses
+            metadados serão reutilizados na publicação sem uma chamada adicional.
+
             Distribuição narrativa aproximada:
-            - Introdução: 10% a 15% do roteiro.
-            - Desenvolvimento: 70% a 80% do roteiro.
-            - Conclusão: 10% a 15% do roteiro.
+            - Introdução: 5% a 10% do roteiro.
+            - Desenvolvimento: 80% a 90% do roteiro.
+            - Conclusão: 5% a 10% do roteiro.
 
             A estrutura deve ser perceptível pela progressão da narrativa, sem adicionar
             títulos ou rótulos como “Introdução”, “Desenvolvimento” e “Conclusão”.
@@ -108,6 +129,25 @@ public sealed class OpenAiTextGenerationService(
             [ESTRUTURA NARRATIVA]
 
             {string.Join('\n', _narrativeStructureRules)}
+
+            [TÍTULO DO VÍDEO E DA THUMBNAIL]
+
+            - Produza no campo `title` um título curto, específico e forte.
+            - Condense a ideia mais interessante do roteiro em 4 a 10 palavras.
+            - O título deve despertar curiosidade e vontade de clicar, sem prometer algo que o roteiro não entrega.
+            - Pode usar uma pergunta ou uma afirmação, conforme funcionar melhor para o assunto.
+            - Evite títulos genéricos, acadêmicos, vagos ou que apenas repitam mecanicamente a pergunta original.
+            - Não use aspas, emojis, hashtags, prefixos ou rótulos como “Título:”.
+            - Preserve acentos, pontuação e o idioma solicitado.
+
+            [DESCRIÇÃO E HASHTAGS DO YOUTUBE]
+
+            - `youtube_description` deve ter uma ou duas frases, no máximo 240 caracteres.
+            - Resuma com clareza o que a pessoa aprenderá, sem copiar o roteiro, repetir mecanicamente o título ou revelar toda a resposta.
+            - Não inclua CTA, hashtags, Markdown ou avisos sobre inteligência artificial na descrição curta.
+            - `youtube_hashtags` deve conter de 3 a 5 hashtags curtas, específicas e relacionadas ao tema e ao canal.
+            - Inclua `#InaêResponde` e preserve acentos quando forem naturais em português.
+            - Cada hashtag deve começar com `#`, não pode conter espaços e não deve ser genérica ou enganosa.
 
             [IDENTIDADE E COMPORTAMENTO DO PERSONAGEM]
 
@@ -135,6 +175,13 @@ public sealed class OpenAiTextGenerationService(
             Hook = output.Hook.Trim(),
             FullNarration = output.FullNarration.Trim(),
             Conclusion = output.Conclusion.Trim(),
+            YouTubeDescription = output.YouTubeDescription.Trim(),
+            YouTubeHashtags = output.YouTubeHashtags
+                .Select(item => item.Trim())
+                .Where(item => item.Length > 1)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(5)
+                .ToArray(),
             Provider = "OpenAI",
             Model = ResolveModel(request.Model)
         };
@@ -149,6 +196,7 @@ public sealed class OpenAiTextGenerationService(
             $"Divida o roteiro em exatamente {request.TargetSceneCount} cenas educativas coerentes. " +
             $"Cada cena deve durar entre {request.MinSceneDurationSeconds} e " +
             $"{request.MaxSceneDurationSeconds} segundos. " +
+            "Comece cada cena com uma mudança visual clara e avance a informação sem repetir o conceito da cena anterior. " +
             "Não crie uma cena para cada frase curta e não misture conceitos diferentes. " +
             "Narration e caption devem estar em português do Brasil. " +
             "VisualPrompt deve estar obrigatoriamente em inglês e descrever sujeito, ambiente, movimento, " +
@@ -460,9 +508,32 @@ public sealed class OpenAiTextGenerationService(
             title = new { type = "string" },
             hook = new { type = "string" },
             full_narration = new { type = "string" },
-            conclusion = new { type = "string" }
+            conclusion = new { type = "string" },
+            youtube_description = new
+            {
+                type = "string",
+                maxLength = 240
+            },
+            youtube_hashtags = new
+            {
+                type = "array",
+                minItems = 3,
+                maxItems = 5,
+                items = new
+                {
+                    type = "string"
+                }
+            }
         },
-        required = new[] { "title", "hook", "full_narration", "conclusion" },
+        required = new[]
+        {
+            "title",
+            "hook",
+            "full_narration",
+            "conclusion",
+            "youtube_description",
+            "youtube_hashtags"
+        },
         additionalProperties = false
     };
 
@@ -523,6 +594,12 @@ public sealed class OpenAiTextGenerationService(
         public string FullNarration { get; set; } = "";
 
         public string Conclusion { get; set; } = "";
+
+        [JsonPropertyName("youtube_description")]
+        public string YouTubeDescription { get; set; } = "";
+
+        [JsonPropertyName("youtube_hashtags")]
+        public List<string> YouTubeHashtags { get; set; } = [];
     }
 
     private sealed class ScenesOutput
