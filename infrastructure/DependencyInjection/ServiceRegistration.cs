@@ -51,10 +51,17 @@ public static class ServiceRegistration
         ValidateScriptGeneration(scriptGenerationOptions);
         services.Configure<ScriptGenerationOptions>(
             configuration.GetSection(ScriptGenerationOptions.SectionName));
+        var longFormOptions = configuration
+            .GetSection(LongFormGenerationOptions.SectionName)
+            .Get<LongFormGenerationOptions>() ?? new LongFormGenerationOptions();
+        ValidateLongFormGeneration(longFormOptions);
+        services.Configure<LongFormGenerationOptions>(
+            configuration.GetSection(LongFormGenerationOptions.SectionName));
         services.AddSingleton<LocalFileStorage>();
         services.AddSingleton<BackgroundMusicPlaylistSelector>();
         services.AddSingleton<IApiCostCalculator, OpenAiCostCalculator>();
         services.AddSingleton<IApiCostCalculator, ElevenLabsCostCalculator>();
+        services.AddSingleton<IApiCostCalculator, GoogleTtsCostCalculator>();
         services.AddSingleton<IApiCostCalculator, ViduCostCalculator>();
         services.AddSingleton<IApiCostCalculator, GoogleVeoCostCalculator>();
         services.AddSingleton<ApiCostCalculatorResolver>();
@@ -110,6 +117,12 @@ public static class ServiceRegistration
         services.Configure<ManualContentIdeasOptions>(
             configuration.GetSection(
                 ManualContentIdeasOptions.SectionName));
+        var editorialOptions = configuration
+            .GetSection(EditorialQueueOptions.SectionName)
+            .Get<EditorialQueueOptions>() ?? new EditorialQueueOptions();
+        ValidateEditorialQueue(editorialOptions);
+        services.Configure<EditorialQueueOptions>(
+            configuration.GetSection(EditorialQueueOptions.SectionName));
         services.AddHttpClient<YouTubeCommentProvider>(client =>
         {
             client.Timeout = TimeSpan.FromMinutes(2);
@@ -166,21 +179,41 @@ public static class ServiceRegistration
         var options = configuration
             .GetSection(AiProviderOptions.SectionName)
             .Get<AiProviderOptions>() ?? new AiProviderOptions();
+        var longFormOptions = configuration
+            .GetSection(LongFormGenerationOptions.SectionName)
+            .Get<LongFormGenerationOptions>() ?? new LongFormGenerationOptions();
+        var aiVideoOptions = configuration
+            .GetSection(AiVideoGenerationOptions.SectionName)
+            .Get<AiVideoGenerationOptions>() ?? new AiVideoGenerationOptions();
         ValidateActiveProviders(options);
+        ValidateAiVideoGeneration(aiVideoOptions);
         services.Configure<AiProviderOptions>(
             configuration.GetSection(AiProviderOptions.SectionName));
-        services.AddSingleton(ProviderDiagnostics.From(options));
+        services.Configure<AiVideoGenerationOptions>(
+            configuration.GetSection(AiVideoGenerationOptions.SectionName));
+        services.AddSingleton(ProviderDiagnostics.From(
+            options,
+            aiVideoOptions));
 
         services.AddHttpClient<OpenAiTextGenerationService>(client =>
         {
             client.BaseAddress = new Uri("https://api.openai.com/v1/");
-            client.Timeout = TimeSpan.FromMinutes(2);
+            client.Timeout = TimeSpan.FromMinutes(
+                longFormOptions.RequestTimeoutMinutes);
         });
         services.AddHttpClient<ElevenLabsTextToSpeechService>(client =>
         {
             client.BaseAddress = new Uri("https://api.elevenlabs.io/v1/");
             client.Timeout = TimeSpan.FromMinutes(2);
         });
+        services.AddHttpClient<GoogleTextToSpeechService>(client =>
+        {
+            client.BaseAddress = new Uri("https://texttospeech.googleapis.com/");
+            client.Timeout = TimeSpan.FromMinutes(2);
+        }).RemoveAllLoggers();
+        services.AddSingleton<
+            IGoogleCloudAccessTokenProvider,
+            GoogleCloudAccessTokenProvider>();
         services.AddHttpClient<GoogleVeoVideoGenerationService>(client =>
             client.Timeout = TimeSpan.FromMinutes(2));
         services.AddHttpClient<ViduQ2VideoGenerationService>(client =>
@@ -188,7 +221,6 @@ public static class ServiceRegistration
             client.BaseAddress = new Uri("https://api.vidu.com/ent/v2/");
             client.Timeout = TimeSpan.FromMinutes(5);
         }).RemoveAllLoggers();
-        services.AddScoped<StockMediaVideoGenerationService>();
         services.AddScoped<StockMediaImageGenerationService>();
 
         if (Is(options.Text.Provider, "Fake"))
@@ -205,22 +237,28 @@ public static class ServiceRegistration
         {
             services.AddScoped<ITextToSpeechService, FakeTextToSpeechService>();
         }
+        else if (Is(options.Speech.Provider, ApiProviders.GoogleTts))
+        {
+            services.AddScoped<ITextToSpeechService>(
+                provider => provider.GetRequiredService<GoogleTextToSpeechService>());
+        }
         else
         {
             services.AddScoped<ITextToSpeechService>(
                 provider => provider.GetRequiredService<ElevenLabsTextToSpeechService>());
         }
 
-        if (Is(options.Video.Provider, "Fake"))
+        if (!aiVideoOptions.Enabled)
+        {
+            services.AddScoped<
+                IVideoGenerationService,
+                DisabledAiVideoGenerationService>();
+        }
+        else if (Is(aiVideoOptions.Provider, "Fake"))
         {
             services.AddScoped<IVideoGenerationService, FakeVideoGenerationService>();
         }
-        else if (Is(options.Video.Provider, "StockMedia"))
-        {
-            services.AddScoped<IVideoGenerationService>(
-                provider => provider.GetRequiredService<StockMediaVideoGenerationService>());
-        }
-        else if (Is(options.Video.Provider, "ViduQ2"))
+        else if (Is(aiVideoOptions.Provider, "ViduQ2"))
         {
             services.AddScoped<IVideoGenerationService>(
                 provider => provider.GetRequiredService<ViduQ2VideoGenerationService>());
@@ -293,13 +331,13 @@ public static class ServiceRegistration
         var pixabayOptions = configuration
             .GetSection(PixabayOptions.SectionName)
             .Get<PixabayOptions>() ?? new PixabayOptions();
-        var aiOptions = configuration
-            .GetSection(AiProviderOptions.SectionName)
-            .Get<AiProviderOptions>() ?? new AiProviderOptions();
+        var aiVideoOptions = configuration
+            .GetSection(AiVideoGenerationOptions.SectionName)
+            .Get<AiVideoGenerationOptions>() ?? new AiVideoGenerationOptions();
         ValidateStockMedia(stockOptions, pexelsOptions, pixabayOptions);
         ValidateStockMediaImageFallbackAnimation(
             stockOptions,
-            aiOptions);
+            aiVideoOptions);
 
         services.Configure<StockMediaOptions>(
             configuration.GetSection(StockMediaOptions.SectionName));
@@ -357,44 +395,37 @@ public static class ServiceRegistration
                     "AiProviders:Speech:Speed deve ficar entre 0.7 e 1.2.");
             }
         }
+        else if (Is(options.Speech.Provider, ApiProviders.GoogleTts))
+        {
+            Require(
+                options.Speech.VoiceId,
+                "O VoiceId do Google TTS não foi configurado.");
+            Require(
+                options.Speech.LanguageCode,
+                "O LanguageCode do Google TTS não foi configurado.");
+            Require(
+                options.Speech.Model,
+                "O modelo do Google TTS não foi configurado.");
+            if (!options.Speech.LanguageCode.Contains(
+                    "-",
+                    StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "AiProviders:Speech:LanguageCode deve ser um locale BCP-47, " +
+                    "por exemplo pt-BR, ao usar GoogleTTS.");
+            }
+
+            if (options.Speech.Speed is < 0.25 or > 2)
+            {
+                throw new InvalidOperationException(
+                    "AiProviders:Speech:Speed deve ficar entre 0.25 e 2.0 " +
+                    "ao usar GoogleTTS.");
+            }
+        }
         else if (!Is(options.Speech.Provider, "Fake"))
         {
             throw new InvalidOperationException(
                 $"Provedor de voz desconhecido: {options.Speech.Provider}.");
-        }
-
-        if (Is(options.Video.Provider, "GoogleVeo"))
-        {
-            Require(
-                options.Video.GoogleProjectId,
-                "O GoogleProjectId do Google Veo não foi configurado.");
-            Require(options.Video.Location, "A região do Google Veo não foi configurada.");
-            Require(options.Video.Model, "O modelo do Google Veo não foi configurado.");
-        }
-        else if (Is(options.Video.Provider, "ViduQ2"))
-        {
-            Require(
-                options.Video.ApiKey,
-                "A chave da API do Vidu não foi configurada.");
-            Require(
-                options.Video.Model,
-                "O modelo text-to-video do Vidu Q2 não foi configurado.");
-            Require(
-                options.Video.ImageToVideoModel,
-                "O modelo image-to-video do Vidu Q2 não foi configurado.");
-            if (options.Video.PollIntervalSeconds <= 0 ||
-                options.Video.TimeoutMinutes <= 0 ||
-                options.Video.MaxDownloadBytes <= 0)
-            {
-                throw new InvalidOperationException(
-                    "Os limites de polling, timeout ou download do Vidu Q2 são inválidos.");
-            }
-        }
-        else if (!Is(options.Video.Provider, "Fake") &&
-                 !Is(options.Video.Provider, "StockMedia"))
-        {
-            throw new InvalidOperationException(
-                $"Provedor de vídeo desconhecido: {options.Video.Provider}.");
         }
 
         if (!Is(options.Image.Provider, "Fake") &&
@@ -402,6 +433,54 @@ public static class ServiceRegistration
         {
             throw new InvalidOperationException(
                 $"Provedor de imagem desconhecido: {options.Image.Provider}.");
+        }
+    }
+
+    public static void ValidateAiVideoGeneration(
+        AiVideoGenerationOptions options)
+    {
+        if (options.MaxVideosPerProject < 0)
+        {
+            throw new InvalidOperationException(
+                "AiVideoGeneration:MaxVideosPerProject não pode ser negativo.");
+        }
+
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        if (Is(options.Provider, "GoogleVeo"))
+        {
+            Require(
+                options.GoogleProjectId,
+                "O GoogleProjectId do Google Veo não foi configurado.");
+            Require(options.Location, "A região do Google Veo não foi configurada.");
+            Require(options.Model, "O modelo do Google Veo não foi configurado.");
+        }
+        else if (Is(options.Provider, "ViduQ2"))
+        {
+            Require(
+                options.ApiKey,
+                "A chave da API do Vidu não foi configurada.");
+            Require(
+                options.Model,
+                "O modelo text-to-video do Vidu Q2 não foi configurado.");
+            Require(
+                options.ImageToVideoModel,
+                "O modelo image-to-video do Vidu Q2 não foi configurado.");
+            if (options.PollIntervalSeconds <= 0 ||
+                options.TimeoutMinutes <= 0 ||
+                options.MaxDownloadBytes <= 0)
+            {
+                throw new InvalidOperationException(
+                    "Os limites de polling, timeout ou download do Vidu Q2 são inválidos.");
+            }
+        }
+        else if (!Is(options.Provider, "Fake"))
+        {
+            throw new InvalidOperationException(
+                $"Provedor de vídeo IA desconhecido: {options.Provider}.");
         }
     }
 
@@ -441,7 +520,7 @@ public static class ServiceRegistration
 
     public static void ValidateStockMediaImageFallbackAnimation(
         StockMediaOptions stockMedia,
-        AiProviderOptions aiProviders)
+        AiVideoGenerationOptions aiVideo)
     {
         var animation = stockMedia.ImageFallbackAnimation;
         if (!stockMedia.Enabled || !animation.Enabled)
@@ -455,18 +534,19 @@ public static class ServiceRegistration
                 "StockMedia:ImageFallbackAnimation:Provider deve ser ViduQ2.");
         }
 
-        var video = aiProviders.Video;
-        if (string.IsNullOrWhiteSpace(video.ApiKey))
+        if (!aiVideo.Enabled ||
+            !Is(aiVideo.Provider, "ViduQ2") ||
+            string.IsNullOrWhiteSpace(aiVideo.ApiKey))
         {
             return;
         }
 
         Require(
-            video.ImageToVideoModel,
+            aiVideo.ImageToVideoModel,
             "O modelo image-to-video do Vidu Q2 não foi configurado.");
-        if (video.PollIntervalSeconds <= 0 ||
-            video.TimeoutMinutes <= 0 ||
-            video.MaxDownloadBytes <= 0)
+        if (aiVideo.PollIntervalSeconds <= 0 ||
+            aiVideo.TimeoutMinutes <= 0 ||
+            aiVideo.MaxDownloadBytes <= 0)
         {
             throw new InvalidOperationException(
                 "Os limites de polling, timeout ou download do Vidu Q2 são inválidos.");
@@ -520,6 +600,47 @@ public static class ServiceRegistration
                 "SceneGeneration:DesiredProjectDurationSeconds deve ficar entre " +
                 $"{minimumTotal} e {maximumTotal} segundos para " +
                 $"{options.TargetSceneCount} cenas.");
+        }
+    }
+
+    public static void ValidateLongFormGeneration(
+        LongFormGenerationOptions options)
+    {
+        if (options.RequestTimeoutMinutes is < 2 or > 60)
+        {
+            throw new InvalidOperationException(
+                "LongFormGeneration:RequestTimeoutMinutes deve ficar entre 2 e 60.");
+        }
+
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        Require(
+            options.TextModel,
+            "LongFormGeneration:TextModel não foi configurado.");
+        if (options.EstimatedWordsPerMinute is < 80 or > 220)
+        {
+            throw new InvalidOperationException(
+                "LongFormGeneration:EstimatedWordsPerMinute deve ficar entre 80 e 220.");
+        }
+
+        if (options.MinSceneDurationSeconds <= 0 ||
+            options.PreferredSceneDurationSeconds <
+            options.MinSceneDurationSeconds ||
+            options.MaxSceneDurationSeconds <
+            options.PreferredSceneDurationSeconds)
+        {
+            throw new InvalidOperationException(
+                "LongFormGeneration exige MinSceneDurationSeconds <= " +
+                "PreferredSceneDurationSeconds <= MaxSceneDurationSeconds.");
+        }
+
+        if (options.StockMediaTargetPercent is < 50 or > 100)
+        {
+            throw new InvalidOperationException(
+                "LongFormGeneration:StockMediaTargetPercent deve ficar entre 50 e 100.");
         }
     }
 
@@ -701,6 +822,35 @@ public static class ServiceRegistration
             throw new InvalidOperationException(
                 $"Provedor de embedding desconhecido: " +
                 $"{options.Embedding.Provider}.");
+        }
+    }
+
+    public static void ValidateEditorialQueue(
+        EditorialQueueOptions options)
+    {
+        if (options.MaxPublicationsPerDay <= 0)
+        {
+            throw new InvalidOperationException(
+                "EditorialQueue:MaxPublicationsPerDay deve ser maior que zero.");
+        }
+
+        if (options.MaxQuestionsPerBatch is <= 0 or > 500)
+        {
+            throw new InvalidOperationException(
+                "EditorialQueue:MaxQuestionsPerBatch deve ficar entre 1 e 500.");
+        }
+
+        if (options.PollIntervalMinutes <= 0 ||
+            options.PipelinePollIntervalSeconds < 2)
+        {
+            throw new InvalidOperationException(
+                "Os intervalos da fila editorial são inválidos.");
+        }
+
+        if (!Enum.IsDefined(options.DefaultKind))
+        {
+            throw new InvalidOperationException(
+                "EditorialQueue:DefaultKind é inválido.");
         }
     }
 

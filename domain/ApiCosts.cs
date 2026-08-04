@@ -4,6 +4,7 @@ public static class ApiProviders
 {
     public const string OpenAi = "OpenAI";
     public const string ElevenLabs = "ElevenLabs";
+    public const string GoogleTts = "GoogleTTS";
     public const string Vidu = "Vidu";
     public const string GoogleVeo = "GoogleVeo";
 }

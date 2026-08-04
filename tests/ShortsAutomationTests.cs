@@ -497,6 +497,108 @@ public sealed class ShortsAutomationTests
         Assert.Equal(.000025m, normalization.EstimatedCost);
     }
 
+    [Theory]
+    [InlineData(
+        ProjectKind.YouTubeShort,
+        "9:16",
+        45,
+        6,
+        "short-text-model")]
+    [InlineData(
+        ProjectKind.Standard,
+        "16:9",
+        60,
+        12,
+        null)]
+    [InlineData(
+        ProjectKind.LongForm,
+        "16:9",
+        null,
+        null,
+        "gpt-5.6-sol")]
+    public async Task EditorialQueueCreatesRequestedProjectProfile(
+        ProjectKind kind,
+        string expectedAspectRatio,
+        int? expectedDuration,
+        int? expectedSceneCount,
+        string? expectedTextModel)
+    {
+        await using var db = CreateDb();
+        var cluster = new QuestionCluster
+        {
+            ConsolidatedQuestion = "Como funcionam os cabos submarinos?",
+            Status = QuestionClusterStatus.Ready,
+            Score = 80
+        };
+        cluster.Questions.Add(new Question
+        {
+            Cluster = cluster,
+            Source = ContentSource.EditorialQueue,
+            TargetKind = kind,
+            RawInput = cluster.ConsolidatedQuestion,
+            Text = cluster.ConsolidatedQuestion,
+            NormalizedText = "como funcionam os cabos submarinos",
+            Status = QuestionStatus.Approved,
+            SuggestedDurationSeconds = 45
+        });
+        db.QuestionClusters.Add(cluster);
+        await db.SaveChangesAsync();
+        var service = new ShortsAutomationService(
+            db,
+            new StubCommentProvider([]),
+            new StubEmbeddingProvider(),
+            new StubCharacterService(),
+            null!,
+            null!,
+            Options.Create(new ShortsOptions
+            {
+                TextModel = "short-text-model",
+                TargetSceneCount = 6,
+                DesiredDurationSeconds = 45,
+                MinSceneDurationSeconds = 5,
+                MaxSceneDurationSeconds = 9
+            }),
+            NullLogger<ShortsAutomationService>.Instance,
+            Options.Create(new EditorialQueueOptions
+            {
+                Enabled = true,
+                MaxPublicationsPerDay = 1
+            }),
+            Options.Create(new SceneGenerationOptions
+            {
+                DesiredProjectDurationSeconds = 60,
+                TargetSceneCount = 12,
+                MinSceneDurationSeconds = 3,
+                MaxSceneDurationSeconds = 6
+            }),
+            Options.Create(new LongFormGenerationOptions
+            {
+                TextModel = "gpt-5.6-sol",
+                MinSceneDurationSeconds = 8,
+                MaxSceneDurationSeconds = 12
+            }),
+            Options.Create(new FfmpegOptions
+            {
+                Width = 1280,
+                Height = 720
+            }));
+
+        Assert.Equal(
+            1,
+            await service.QueueEditorialQuestionsAsync(default));
+        var video = await db.GeneratedVideos.SingleAsync();
+        Assert.Equal(ContentSource.EditorialQueue, video.Source);
+        Assert.Equal(kind, video.Kind);
+
+        Assert.Equal(1, await service.AdvanceJobsAsync(default));
+        var project = await db.Projects.SingleAsync();
+        Assert.Equal(kind, project.Kind);
+        Assert.Equal(expectedAspectRatio, project.AspectRatio);
+        Assert.Equal(expectedDuration, project.DesiredDurationSeconds);
+        Assert.Equal(expectedSceneCount, project.TargetSceneCount);
+        Assert.Equal(expectedTextModel, project.TextModel);
+    }
+
     private static VideoMakerDbContext CreateDb()
     {
         var options = new DbContextOptionsBuilder<VideoMakerDbContext>()

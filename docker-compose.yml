@@ -13,25 +13,35 @@ x-ai-environment: &ai-environment
   AiProviders__Speech__Style: ${AiProviders__Speech__Style:-0.2}
   AiProviders__Speech__SpeakerBoost: ${AiProviders__Speech__SpeakerBoost:-true}
   AiProviders__Speech__Speed: ${AiProviders__Speech__Speed:-1.08}
-  AiProviders__Video__Provider: ${AiProviders__Video__Provider:-StockMedia}
-  AiProviders__Video__Model: ${AiProviders__Video__Model:-veo-3.1-generate-001}
-  AiProviders__Video__ApiKey: ${AiProviders__Video__ApiKey:-}
-  AiProviders__Video__ImageToVideoModel: ${AiProviders__Video__ImageToVideoModel:-viduq2-turbo}
-  AiProviders__Video__GoogleProjectId: ${AiProviders__Video__GoogleProjectId:-}
-  AiProviders__Video__Location: ${AiProviders__Video__Location:-us-central1}
-  AiProviders__Video__AspectRatio: ${AiProviders__Video__AspectRatio:-16:9}
-  AiProviders__Video__Resolution: ${AiProviders__Video__Resolution:-1080p}
-  AiProviders__Video__GenerateAudio: ${AiProviders__Video__GenerateAudio:-false}
-  AiProviders__Video__PollIntervalSeconds: ${AiProviders__Video__PollIntervalSeconds:-10}
-  AiProviders__Video__TimeoutMinutes: ${AiProviders__Video__TimeoutMinutes:-15}
-  AiProviders__Video__MaxDownloadBytes: ${AiProviders__Video__MaxDownloadBytes:-262144000}
   AiProviders__Image__Provider: ${AiProviders__Image__Provider:-StockMedia}
   AiProviders__Fake__DelayMilliseconds: ${AiProviders__Fake__DelayMilliseconds:-500}
+  AiVideoGeneration__Enabled: ${AiVideoGeneration__Enabled:-false}
+  AiVideoGeneration__Provider: ${AiVideoGeneration__Provider:-ViduQ2}
+  AiVideoGeneration__Model: ${AiVideoGeneration__Model:-viduq2}
+  AiVideoGeneration__ImageToVideoModel: ${AiVideoGeneration__ImageToVideoModel:-viduq2-turbo}
+  AiVideoGeneration__ApiKey: ${AiVideoGeneration__ApiKey:-}
+  AiVideoGeneration__GoogleProjectId: ${AiVideoGeneration__GoogleProjectId:-}
+  AiVideoGeneration__Location: ${AiVideoGeneration__Location:-us-central1}
+  AiVideoGeneration__AspectRatio: ${AiVideoGeneration__AspectRatio:-16:9}
+  AiVideoGeneration__Resolution: ${AiVideoGeneration__Resolution:-720p}
+  AiVideoGeneration__MaxVideosPerProject: ${AiVideoGeneration__MaxVideosPerProject:-2}
+  AiVideoGeneration__GenerateAudio: ${AiVideoGeneration__GenerateAudio:-false}
+  AiVideoGeneration__PollIntervalSeconds: ${AiVideoGeneration__PollIntervalSeconds:-10}
+  AiVideoGeneration__TimeoutMinutes: ${AiVideoGeneration__TimeoutMinutes:-15}
+  AiVideoGeneration__MaxDownloadBytes: ${AiVideoGeneration__MaxDownloadBytes:-262144000}
   SceneGeneration__DesiredProjectDurationSeconds: ${SceneGeneration__DesiredProjectDurationSeconds:-60}
   SceneGeneration__TargetSceneCount: ${SceneGeneration__TargetSceneCount:-12}
   SceneGeneration__MinSceneDurationSeconds: ${SceneGeneration__MinSceneDurationSeconds:-3}
   SceneGeneration__MaxSceneDurationSeconds: ${SceneGeneration__MaxSceneDurationSeconds:-6}
   ScriptGeneration__WordsPerMinute: ${ScriptGeneration__WordsPerMinute:-165}
+  LongFormGeneration__Enabled: ${LongFormGeneration__Enabled:-true}
+  LongFormGeneration__TextModel: ${LongFormGeneration__TextModel:-gpt-5.6-sol}
+  LongFormGeneration__RequestTimeoutMinutes: ${LongFormGeneration__RequestTimeoutMinutes:-15}
+  LongFormGeneration__EstimatedWordsPerMinute: ${LongFormGeneration__EstimatedWordsPerMinute:-165}
+  LongFormGeneration__MinSceneDurationSeconds: ${LongFormGeneration__MinSceneDurationSeconds:-8}
+  LongFormGeneration__PreferredSceneDurationSeconds: ${LongFormGeneration__PreferredSceneDurationSeconds:-10}
+  LongFormGeneration__MaxSceneDurationSeconds: ${LongFormGeneration__MaxSceneDurationSeconds:-12}
+  LongFormGeneration__StockMediaTargetPercent: ${LongFormGeneration__StockMediaTargetPercent:-75}
   Thumbnail__Enabled: ${Thumbnail__Enabled:-true}
   Thumbnail__Width: ${Thumbnail__Width:-1280}
   Thumbnail__Height: ${Thumbnail__Height:-720}
@@ -84,6 +94,13 @@ x-ai-environment: &ai-environment
   ManualContentIdeas__AutoApprove: ${ManualContentIdeas__AutoApprove:-true}
   ManualContentIdeas__Provider: ${ManualContentIdeas__Provider:-OpenAI}
   ManualContentIdeas__Model: ${ManualContentIdeas__Model:-gpt-5-nano}
+  EditorialQueue__Enabled: ${EditorialQueue__Enabled:-false}
+  EditorialQueue__AutoPublish: ${EditorialQueue__AutoPublish:-true}
+  EditorialQueue__PollIntervalMinutes: ${EditorialQueue__PollIntervalMinutes:-15}
+  EditorialQueue__PipelinePollIntervalSeconds: ${EditorialQueue__PipelinePollIntervalSeconds:-5}
+  EditorialQueue__MaxPublicationsPerDay: ${EditorialQueue__MaxPublicationsPerDay:-6}
+  EditorialQueue__MaxQuestionsPerBatch: ${EditorialQueue__MaxQuestionsPerBatch:-50}
+  EditorialQueue__DefaultKind: ${EditorialQueue__DefaultKind:-Standard}
   Ffmpeg__Transition__Enabled: ${Ffmpeg__Transition__Enabled:-true}
   Ffmpeg__Transition__Type: ${Ffmpeg__Transition__Type:-fade}
   Ffmpeg__Transition__DurationSeconds: ${Ffmpeg__Transition__DurationSeconds:-0.25}

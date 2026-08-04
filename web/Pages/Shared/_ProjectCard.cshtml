@@ -1,7 +1,10 @@
 @model ProjectListItem
 <a class="project-card" href="/app/projects/@Model.Id">
     <div class="project-card-top">
-        <span class="status status-@Model.Status.ToString().ToLowerInvariant()">@StatusLabel(Model.Status)</span>
+        <div class="project-card-labels">
+            <span class="status status-@Model.Status.ToString().ToLowerInvariant()">@StatusLabel(Model.Status)</span>
+            <span class="format-chip">@KindLabel(Model.Kind)</span>
+        </div>
         <span class="project-date">@Model.CreatedAt.ToLocalTime().ToString("dd MMM")</span>
     </div>
     <h3>@Model.Title</h3>
@@ -24,5 +27,12 @@
         ProjectStatus.Publishing => "Enviando ao YouTube",
         ProjectStatus.Completed => "Concluído",
         _ => "Erro"
+    };
+
+    private static string KindLabel(ProjectKind kind) => kind switch
+    {
+        ProjectKind.YouTubeShort => "Short",
+        ProjectKind.LongForm => "Longo",
+        _ => "Rápido"
     };
 }

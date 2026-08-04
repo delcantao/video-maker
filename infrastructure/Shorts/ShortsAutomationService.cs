@@ -18,10 +18,22 @@ public sealed partial class ShortsAutomationService(
     IYouTubeService youTube,
     IVideoApiUsageTracker costTracker,
     IOptions<ShortsOptions> options,
-    ILogger<ShortsAutomationService> logger) : IShortsAutomationService
+    ILogger<ShortsAutomationService> logger,
+    IOptions<EditorialQueueOptions>? editorialOptions = null,
+    IOptions<SceneGenerationOptions>? sceneOptions = null,
+    IOptions<LongFormGenerationOptions>? longFormOptions = null,
+    IOptions<FfmpegOptions>? ffmpegOptions = null) : IShortsAutomationService
 {
     private const int MaximumCommentErrorLength = 500;
     private readonly ShortsOptions _options = options.Value;
+    private readonly EditorialQueueOptions _editorialOptions =
+        editorialOptions?.Value ?? new EditorialQueueOptions();
+    private readonly SceneGenerationOptions _sceneOptions =
+        sceneOptions?.Value ?? new SceneGenerationOptions();
+    private readonly LongFormGenerationOptions _longFormOptions =
+        longFormOptions?.Value ?? new LongFormGenerationOptions();
+    private readonly FfmpegOptions _ffmpegOptions =
+        ffmpegOptions?.Value ?? new FfmpegOptions();
 
     public async Task<int> ImportCommentsAsync(
         CancellationToken cancellationToken)
@@ -128,6 +140,7 @@ public sealed partial class ShortsAutomationService(
         var tomorrow = today.AddDays(1);
         var usedToday = await db.GeneratedVideos.CountAsync(
             item =>
+                item.Source != ContentSource.EditorialQueue &&
                 item.CreatedAt >= today &&
                 item.CreatedAt < tomorrow &&
                 item.Status != GeneratedVideoStatus.Failed,
@@ -144,6 +157,8 @@ public sealed partial class ShortsAutomationService(
             .Include(item => item.Questions)
             .Where(item =>
                 item.Status == QuestionClusterStatus.Ready &&
+                item.Questions.Any(question =>
+                    question.Source != ContentSource.EditorialQueue) &&
                 !item.GeneratedVideos.Any())
             .OrderByDescending(item =>
                 item.Questions.Any(question =>
@@ -157,7 +172,7 @@ public sealed partial class ShortsAutomationService(
             .ToListAsync(cancellationToken);
         foreach (var cluster in clusters)
         {
-            AddToQueue(cluster);
+            AddToQueue(cluster, SelectPrimaryQuestion(cluster));
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -167,23 +182,71 @@ public sealed partial class ShortsAutomationService(
         return clusters.Count;
     }
 
-    public async Task<bool> QueueQuestionAsync(
-        Guid questionId,
+    public async Task<int> QueueEditorialQuestionsAsync(
         CancellationToken cancellationToken)
     {
+        if (!_editorialOptions.Enabled)
+        {
+            return 0;
+        }
+
         var today = DateTimeOffset.UtcNow.Date;
         var tomorrow = today.AddDays(1);
         var usedToday = await db.GeneratedVideos.CountAsync(
             item =>
+                item.Source == ContentSource.EditorialQueue &&
                 item.CreatedAt >= today &&
                 item.CreatedAt < tomorrow &&
                 item.Status != GeneratedVideoStatus.Failed,
             cancellationToken);
-        if (usedToday >= _options.MaxVideosPerDay)
+        var available = Math.Max(
+            0,
+            _editorialOptions.MaxPublicationsPerDay - usedToday);
+        if (available == 0)
         {
-            return false;
+            return 0;
         }
 
+        var clusters = await db.QuestionClusters
+            .Include(item => item.Questions)
+            .Where(item =>
+                item.Status == QuestionClusterStatus.Ready &&
+                item.Questions.Any(question =>
+                    question.Source == ContentSource.EditorialQueue &&
+                    (question.TargetKind != ProjectKind.LongForm ||
+                     _longFormOptions.Enabled)) &&
+                !item.GeneratedVideos.Any())
+            .OrderByDescending(item =>
+                item.Questions.Any(question =>
+                    question.Priority == ContentPriority.Mandatory))
+            .ThenByDescending(item =>
+                item.Questions.Any(question =>
+                    question.Priority == ContentPriority.High))
+            .ThenBy(item => item.CreatedAt)
+            .Take(available)
+            .ToListAsync(cancellationToken);
+        foreach (var cluster in clusters)
+        {
+            var primary = cluster.Questions
+                .Where(item =>
+                    item.Source == ContentSource.EditorialQueue)
+                .OrderByDescending(item => item.Priority)
+                .ThenBy(item => item.CreatedAt)
+                .First();
+            AddToQueue(cluster, primary);
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        logger.LogInformation(
+            "{Count} pergunta(s) da fila editorial foram reservadas hoje.",
+            clusters.Count);
+        return clusters.Count;
+    }
+
+    public async Task<bool> QueueQuestionAsync(
+        Guid questionId,
+        CancellationToken cancellationToken)
+    {
         var question = await db.Questions
             .Include(item => item.Cluster)
                 .ThenInclude(item => item!.Questions)
@@ -193,6 +256,34 @@ public sealed partial class ShortsAutomationService(
                 item => item.Id == questionId,
                 cancellationToken)
             ?? throw new KeyNotFoundException("Pergunta não encontrada.");
+        var today = DateTimeOffset.UtcNow.Date;
+        var tomorrow = today.AddDays(1);
+        var isEditorial =
+            question.Source == ContentSource.EditorialQueue;
+        if (question.TargetKind == ProjectKind.LongForm &&
+            !_longFormOptions.Enabled)
+        {
+            throw new InvalidOperationException(
+                "A geração de vídeos longos está desativada.");
+        }
+
+        var dailyLimit = isEditorial
+            ? _editorialOptions.MaxPublicationsPerDay
+            : _options.MaxVideosPerDay;
+        var usedToday = await db.GeneratedVideos.CountAsync(
+            item =>
+                (isEditorial
+                    ? item.Source == ContentSource.EditorialQueue
+                    : item.Source != ContentSource.EditorialQueue) &&
+                item.CreatedAt >= today &&
+                item.CreatedAt < tomorrow &&
+                item.Status != GeneratedVideoStatus.Failed,
+            cancellationToken);
+        if (usedToday >= dailyLimit)
+        {
+            return false;
+        }
+
         var cluster = question.Cluster
             ?? throw new InvalidOperationException(
                 "A pergunta ainda não possui um agrupamento.");
@@ -210,11 +301,12 @@ public sealed partial class ShortsAutomationService(
                 "A pergunta ainda não está aprovada para geração.");
         }
 
-        AddToQueue(cluster);
+        AddToQueue(cluster, question);
         await db.SaveChangesAsync(cancellationToken);
         logger.LogInformation(
-            "Pergunta {QuestionId} adicionada manualmente à fila de Shorts.",
-            questionId);
+            "Pergunta {QuestionId} adicionada manualmente à fila no formato {Kind}.",
+            questionId,
+            question.TargetKind);
         return true;
     }
 
@@ -412,12 +504,10 @@ public sealed partial class ShortsAutomationService(
         {
             var video = job.GeneratedVideo;
             var cluster = video.QuestionCluster;
-            var primaryQuestion = cluster.Questions
-                .OrderByDescending(item => item.Priority)
-                .ThenByDescending(item =>
-                    item.Source == ContentSource.Manual)
-                .ThenBy(item => item.CreatedAt)
-                .First();
+            var primaryQuestion = SelectPrimaryQuestion(
+                cluster,
+                video.Source,
+                video.Kind);
             var character = await characters.ResolveAsync(
                 primaryQuestion.CharacterId,
                 cancellationToken);
@@ -428,12 +518,6 @@ public sealed partial class ShortsAutomationService(
                 .Distinct()
                 .Take(12)
                 .ToArray();
-            var desiredDuration = SceneDurationPlanner.ClampDesiredDuration(
-                primaryQuestion.SuggestedDurationSeconds ??
-                _options.DesiredDurationSeconds,
-                _options.TargetSceneCount,
-                _options.MinSceneDurationSeconds,
-                _options.MaxSceneDurationSeconds);
             var project = new VideoProject
             {
                 CharacterId = character.Id,
@@ -441,7 +525,7 @@ public sealed partial class ShortsAutomationService(
                 CharacterSystemPrompt = character.SystemPrompt,
                 VoiceProvider = character.VoiceProvider,
                 VoiceId = character.VoiceId,
-                Kind = ProjectKind.YouTubeShort,
+                Kind = video.Kind,
                 Title = Truncate(
                     primaryQuestion.ProvisionalTitle ??
                     cluster.ConsolidatedQuestion,
@@ -452,22 +536,10 @@ public sealed partial class ShortsAutomationService(
                     cluster,
                     related),
                 Status = ProjectStatus.Generating,
-                ProgressPercent = 2,
-                AspectRatio = _options.AspectRatio,
-                OutputWidth = _options.Width,
-                OutputHeight = _options.Height,
-                BurnSubtitles = _options.BurnSubtitles,
-                DesiredDurationSeconds = desiredDuration,
-                TargetSceneCount = _options.TargetSceneCount,
-                MinSceneDurationSeconds =
-                    _options.MinSceneDurationSeconds,
-                MaxSceneDurationSeconds =
-                    _options.MaxSceneDurationSeconds,
-                TextModel = _options.TextModel,
-                SpeechModel = _options.VoiceModel,
-                VideoModel = _options.VideoModel
+                ProgressPercent = 2
             };
-            if (primaryQuestion.Source == ContentSource.Manual &&
+            ApplyProjectProfile(project, primaryQuestion);
+            if (primaryQuestion.Source != ContentSource.YouTubeComment &&
                 !string.IsNullOrWhiteSpace(
                     primaryQuestion.NormalizationProvider) &&
                 !string.IsNullOrWhiteSpace(
@@ -512,6 +584,25 @@ public sealed partial class ShortsAutomationService(
     private async Task<int> SynchronizeProjectsAsync(
         CancellationToken cancellationToken)
     {
+        var today = DateTimeOffset.UtcNow.Date;
+        var tomorrow = today.AddDays(1);
+        var editorialPublicationReservations =
+            await db.GeneratedVideos.CountAsync(
+                item =>
+                    item.Source == ContentSource.EditorialQueue &&
+                    (item.PublishedAt >= today &&
+                     item.PublishedAt < tomorrow ||
+                     item.Project != null &&
+                     item.Project.Jobs.Any(job =>
+                         job.Type == JobType.UploadYouTube &&
+                         job.CreatedAt >= today &&
+                         job.CreatedAt < tomorrow &&
+                         job.Status != JobStatus.Failed)),
+                cancellationToken);
+        var editorialPublicationSlots = Math.Max(
+            0,
+            _editorialOptions.MaxPublicationsPerDay -
+            editorialPublicationReservations);
         var items = await db.GeneratedVideos
             .Include(item => item.Project)
                 .ThenInclude(item => item!.Scenes)
@@ -596,7 +687,15 @@ public sealed partial class ShortsAutomationService(
                 string.IsNullOrWhiteSpace(project.YouTubeVideoId))
             {
                 video.Status = GeneratedVideoStatus.ReadyToPublish;
-                if (_options.AutoPublish &&
+                var isEditorial =
+                    video.Source == ContentSource.EditorialQueue;
+                var autoPublish = isEditorial
+                    ? _editorialOptions.AutoPublish
+                    : _options.AutoPublish;
+                var hasPublicationSlot =
+                    !isEditorial || editorialPublicationSlots > 0;
+                if (autoPublish &&
+                    hasPublicationSlot &&
                     await youTube.IsConnectedAsync(cancellationToken) &&
                     await youTube.HasUploadPermissionAsync(cancellationToken) &&
                     !HasActiveJob(project, JobType.UploadYouTube))
@@ -610,6 +709,10 @@ public sealed partial class ShortsAutomationService(
                     project.Jobs.Add(uploadJob);
                     project.Status = ProjectStatus.Publishing;
                     video.Status = GeneratedVideoStatus.Publishing;
+                    if (isEditorial)
+                    {
+                        editorialPublicationSlots--;
+                    }
                 }
 
                 changed++;
@@ -906,16 +1009,28 @@ public sealed partial class ShortsAutomationService(
             item.Type == type &&
             item.Status is JobStatus.Pending or JobStatus.Running);
 
-    private void AddToQueue(QuestionCluster cluster)
+    private void AddToQueue(
+        QuestionCluster cluster,
+        Question primaryQuestion)
     {
+        var isShort = primaryQuestion.TargetKind ==
+                      ProjectKind.YouTubeShort;
         var video = new GeneratedVideo
         {
             QuestionClusterId = cluster.Id,
+            Source = primaryQuestion.Source,
+            Kind = primaryQuestion.TargetKind,
             Status = GeneratedVideoStatus.Queued,
-            TextModel = _options.TextModel,
+            TextModel = primaryQuestion.TargetKind == ProjectKind.LongForm
+                ? _longFormOptions.TextModel
+                : isShort
+                    ? _options.TextModel
+                    : "",
             EmbeddingModel = _options.Embedding.Model,
             VoiceModel = _options.VoiceModel,
-            VideoModel = _options.VideoModel
+            VideoModel = isShort
+                ? _options.VideoModel
+                : "stock-video"
         };
         video.Jobs.Add(new VideoGenerationJob
         {
@@ -929,6 +1044,89 @@ public sealed partial class ShortsAutomationService(
             question.Status = QuestionStatus.Selected;
             question.UpdatedAt = DateTimeOffset.UtcNow;
         }
+    }
+
+    private static Question SelectPrimaryQuestion(
+        QuestionCluster cluster) =>
+        cluster.Questions
+            .OrderByDescending(item => item.Priority)
+            .ThenByDescending(item =>
+                item.Source == ContentSource.EditorialQueue)
+            .ThenByDescending(item =>
+                item.Source == ContentSource.Manual)
+            .ThenBy(item => item.CreatedAt)
+            .First();
+
+    private static Question SelectPrimaryQuestion(
+        QuestionCluster cluster,
+        ContentSource source,
+        ProjectKind kind) =>
+        cluster.Questions
+            .Where(item =>
+                item.Source == source &&
+                item.TargetKind == kind)
+            .OrderByDescending(item => item.Priority)
+            .ThenBy(item => item.CreatedAt)
+            .FirstOrDefault() ??
+        SelectPrimaryQuestion(cluster);
+
+    private void ApplyProjectProfile(
+        VideoProject project,
+        Question primaryQuestion)
+    {
+        project.AspectRatio = project.Kind == ProjectKind.YouTubeShort
+            ? _options.AspectRatio
+            : "16:9";
+        project.OutputWidth = project.Kind == ProjectKind.YouTubeShort
+            ? _options.Width
+            : _ffmpegOptions.Width;
+        project.OutputHeight = project.Kind == ProjectKind.YouTubeShort
+            ? _options.Height
+            : _ffmpegOptions.Height;
+        project.BurnSubtitles = project.Kind == ProjectKind.YouTubeShort &&
+                                _options.BurnSubtitles;
+        project.SpeechModel = _options.VoiceModel;
+        project.VideoModel = project.Kind == ProjectKind.YouTubeShort
+            ? _options.VideoModel
+            : "stock-video";
+
+        if (project.Kind == ProjectKind.LongForm)
+        {
+            project.TextModel = _longFormOptions.TextModel;
+            project.MinSceneDurationSeconds =
+                _longFormOptions.MinSceneDurationSeconds;
+            project.MaxSceneDurationSeconds =
+                _longFormOptions.MaxSceneDurationSeconds;
+            project.DesiredDurationSeconds = null;
+            project.TargetSceneCount = null;
+            return;
+        }
+
+        if (project.Kind == ProjectKind.YouTubeShort)
+        {
+            project.DesiredDurationSeconds =
+                SceneDurationPlanner.ClampDesiredDuration(
+                    primaryQuestion.SuggestedDurationSeconds ??
+                    _options.DesiredDurationSeconds,
+                    _options.TargetSceneCount,
+                    _options.MinSceneDurationSeconds,
+                    _options.MaxSceneDurationSeconds);
+            project.TargetSceneCount = _options.TargetSceneCount;
+            project.MinSceneDurationSeconds =
+                _options.MinSceneDurationSeconds;
+            project.MaxSceneDurationSeconds =
+                _options.MaxSceneDurationSeconds;
+            project.TextModel = _options.TextModel;
+            return;
+        }
+
+        project.DesiredDurationSeconds =
+            _sceneOptions.DesiredProjectDurationSeconds;
+        project.TargetSceneCount = _sceneOptions.TargetSceneCount;
+        project.MinSceneDurationSeconds =
+            _sceneOptions.MinSceneDurationSeconds;
+        project.MaxSceneDurationSeconds =
+            _sceneOptions.MaxSceneDurationSeconds;
     }
 
     private static VideoApiUsage CreateNormalizationUsage(
@@ -977,7 +1175,7 @@ public sealed partial class ShortsAutomationService(
         QuestionCluster cluster,
         IReadOnlyCollection<string> related)
     {
-        if (primaryQuestion.Source == ContentSource.Manual)
+        if (primaryQuestion.Source != ContentSource.YouTubeComment)
         {
             var points = string.IsNullOrWhiteSpace(
                 primaryQuestion.MainPointsJson)

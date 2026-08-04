@@ -7,7 +7,7 @@ narração, alinhamento, legendas, mídia visual e MP4 final.
 Texto, voz e vídeo podem usar provedores Fake ou reais de forma independente:
 
 - texto: Fake ou OpenAI Responses API;
-- voz: Fake ou ElevenLabs com timestamps;
+- voz: Fake, ElevenLabs ou Google Cloud TTS com alinhamento;
 - vídeo: Fake ou Google Veo 3.1;
 - imagem: Fake nesta etapa.
 
@@ -127,6 +127,41 @@ Esses valores controlam o planejamento. Depois que a narração é sintetizada, 
 duração real do áudio passa a ser a duração efetiva da cena para evitar cortes.
 Se o Google Veo for reativado, o próprio adaptador ainda normaliza seus vídeos
 para as durações aceitas pelo provedor (4, 6 ou 8 segundos).
+
+### Vídeos longos
+
+Na página `/app`, o operador pode escolher entre **Vídeo rápido** e
+**Vídeo longo**. O modo longo não envia uma duração nem uma quantidade de
+palavras ao modelo: a extensão útil do roteiro retornado define a duração
+estimada e a quantidade de cenas. Não existe um teto de duração imposto pelo
+planejador da aplicação; permanecem apenas os limites técnicos do provider e
+do modelo.
+
+O perfil longo usa `gpt-5.6-sol` somente para roteiro e planejamento de cenas,
+sem alterar o modelo dos vídeos rápidos ou dos Shorts. As cenas são planejadas
+entre 8 e 12 segundos, com alvo de 10 segundos. O prompt visual prioriza
+`stock_video` em aproximadamente 75% do projeto e reserva IA, diagramas ou
+títulos para trechos sem representação real adequada. `stock_video` continua
+independente e busca vídeos reais; `ai_video` cria uma imagem-base coerente e a
+anima com o provider configurado em `AiVideoGeneration`. Quando essa capacidade
+está habilitada, o planejamento usa no máximo duas cenas `ai_video` e encaminha
+as demais fotografias/ilustrações para `stock_video`. Diagramas e títulos
+continuam estáticos.
+
+```text
+LongFormGeneration__Enabled=true
+LongFormGeneration__TextModel=gpt-5.6-sol
+LongFormGeneration__RequestTimeoutMinutes=15
+LongFormGeneration__EstimatedWordsPerMinute=165
+LongFormGeneration__MinSceneDurationSeconds=8
+LongFormGeneration__PreferredSceneDurationSeconds=10
+LongFormGeneration__MaxSceneDurationSeconds=12
+LongFormGeneration__StockMediaTargetPercent=75
+```
+
+Os preços versionados de `generate_script` e `generate_scenes` para o Sol são
+semeados em `ApiPrices` conforme a
+[página oficial do modelo](https://developers.openai.com/api/docs/models/gpt-5.6-sol).
 
 ## Transições e movimento visual
 
@@ -429,6 +464,42 @@ A automação inicia desativada para não consumir quota nem publicar sem revis�
 da configuração. Mesmo desativada, as ações manuais do painel permitem testar
 importação, análise, fila e avanço do pipeline separadamente.
 
+### Fila editorial automática
+
+O painel `/app/editorial-queue` cadastra lotes com uma pergunta por linha. O
+formato é escolhido por lote:
+
+- **Short:** 9:16, seis cenas e vinheta;
+- **Vídeo curto:** 16:9, duração e cenas de `SceneGeneration`;
+- **Vídeo longo:** 16:9, modelo e cenas de `LongFormGeneration`, com duração
+  definida pela extensão útil do roteiro.
+
+O cadastro não chama APIs. O worker normaliza e cria os embeddings, bloqueia
+itens semanticamente parecidos e só então reserva a geração. A checagem cobre
+perguntas de comentários, ideias manuais, itens editoriais anteriores e também
+as perguntas originais dos projetos criados diretamente. A comparação com
+projetos sem embedding usa texto normalizado; a comparação entre perguntas usa
+embedding.
+
+O limite é próprio da fila editorial e vale por dia UTC. Ele restringe tanto
+novas reservas quanto uploads automáticos, evitando que um backlog publique
+mais do que o permitido. O painel mostra limite, reservas, publicações e a conta
+do YouTube que receberá os vídeos.
+
+```text
+EditorialQueue__Enabled=false
+EditorialQueue__AutoPublish=true
+EditorialQueue__PollIntervalMinutes=15
+EditorialQueue__PipelinePollIntervalSeconds=5
+EditorialQueue__MaxPublicationsPerDay=6
+EditorialQueue__MaxQuestionsPerBatch=50
+EditorialQueue__DefaultKind=Standard
+```
+
+`DefaultKind` aceita `YouTubeShort`, `Standard` ou `LongForm`. A fila começa
+desativada para evitar chamadas pagas e publicação acidental; é possível
+cadastrar perguntas antes de ativá-la.
+
 ## Configurar provedores reais
 
 Copie `.env.example` para `.env`, preencha somente os provedores que deseja
@@ -469,15 +540,50 @@ interface.
 
 Use uma voz clonada somente com autorização expressa do titular da voz.
 
+### Google Cloud Text-to-Speech
+
+O Google Cloud TTS pode substituir o ElevenLabs sem alterar o pipeline:
+
+```text
+AiProviders__Speech__Provider=GoogleTTS
+AiProviders__Speech__Model=Neural2
+AiProviders__Speech__ApiKey=
+AiProviders__Speech__VoiceId=pt-BR-Neural2-A
+AiProviders__Speech__LanguageCode=pt-BR
+AiProviders__Speech__Speed=1.08
+GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/google-service-account.json
+```
+
+No Google Cloud, habilite a Cloud Text-to-Speech API, mantenha faturamento e
+quota válidos e conceda acesso à identidade usada pelo worker. A autenticação
+usa Application Default Credentials (ADC), a mesma estratégia documentada para
+o Veo; não coloque JSON de conta de serviço em `appsettings.json` ou no
+repositório. Para Docker, use o volume somente leitura mostrado na seção do
+Google Veo.
+
+`VoiceId` é o nome de voz publicado pelo Google. Para português do Brasil,
+exemplos atuais incluem `pt-BR-Neural2-A`, `pt-BR-Standard-C` e vozes
+`pt-BR-Chirp3-HD-*`. `LanguageCode` deve ser um locale BCP-47 completo, como
+`pt-BR`. `Speed` aceita de `0.25` a `2.0`.
+
+O adaptador solicita `LINEAR16`, salva `narration.wav` e adiciona marcas SSML
+por palavra para obter os pontos de tempo. Quando a família escolhida não
+devolve marcas, o alinhamento é distribuído pela duração real do WAV, mantendo
+SRT e renderização disponíveis. A família de preço é derivada do nome da voz
+(`Standard`, `WaveNet`, `Neural2`, `Polyglot`, `Chirp3-HD` ou `Studio`), e os
+caracteres faturáveis são registrados em `VideoApiUsages`.
+
 ### Google Veo 3.1
 
 ```text
-AiProviders__Video__Provider=GoogleVeo
-AiProviders__Video__Model=veo-3.1-generate-001
-AiProviders__Video__GoogleProjectId=meu-projeto
-AiProviders__Video__Location=us-central1
-AiProviders__Video__AspectRatio=16:9
-AiProviders__Video__Resolution=1080p
+AiVideoGeneration__Enabled=true
+AiVideoGeneration__Provider=GoogleVeo
+AiVideoGeneration__Model=veo-3.1-generate-001
+AiVideoGeneration__GoogleProjectId=meu-projeto
+AiVideoGeneration__Location=us-central1
+AiVideoGeneration__AspectRatio=16:9
+AiVideoGeneration__Resolution=1080p
+AiVideoGeneration__MaxVideosPerProject=2
 ```
 
 No Google Cloud:
@@ -510,7 +616,7 @@ services:
 Não coloque o JSON da conta de serviço em `appsettings.json`, `.env`, logs ou
 no repositório.
 
-Quando `AiProviders__Video__Provider=GoogleVeo`, o Veo é usado somente em cenas
+Quando `AiVideoGeneration__Provider=GoogleVeo`, o Veo é usado nas cenas
 `ai_video`. Durações são normalizadas para 4, 6 ou 8 segundos. O worker inicia
 a operação, consulta o status e baixa o MP4; o navegador apenas acompanha o
 estado por SSE e atualiza a partial pelo HTMX.
@@ -522,45 +628,56 @@ o endpoint assíncrono oficial, consulta o `task_id` até a conclusão e salva o
 MP4 imediatamente no armazenamento local:
 
 ```text
-AiProviders__Video__Provider=ViduQ2
-AiProviders__Video__Model=viduq2
-AiProviders__Video__ImageToVideoModel=viduq2-turbo
-AiProviders__Video__ApiKey=sua-chave
-AiProviders__Video__AspectRatio=16:9
-AiProviders__Video__Resolution=1080p
-AiProviders__Video__PollIntervalSeconds=10
-AiProviders__Video__TimeoutMinutes=15
+AiVideoGeneration__Enabled=true
+AiVideoGeneration__Provider=ViduQ2
+AiVideoGeneration__Model=viduq2
+AiVideoGeneration__ImageToVideoModel=viduq2-turbo
+AiVideoGeneration__ApiKey=sua-chave
+AiVideoGeneration__AspectRatio=16:9
+AiVideoGeneration__Resolution=720p
+AiVideoGeneration__MaxVideosPerProject=2
+AiVideoGeneration__PollIntervalSeconds=10
+AiVideoGeneration__TimeoutMinutes=15
 ```
 
-`viduq2` é usado para text-to-video. Quando `FirstFrameImagePath` estiver
-presente, o adaptador muda para image-to-video com `viduq2-turbo`, aceitando
-PNG, JPEG ou WebP local em Base64. A duração é limitada ao intervalo suportado
-de 1 a 10 segundos. Áudio e BGM do Vidu ficam desativados porque a pipeline já
-aplica narração e música separadamente.
+Uma cena `ai_video` não faz text-to-video direto. O worker primeiro usa
+`IImageGenerationService` para obter uma imagem-base 16:9 ou 9:16 a partir do
+prompt visual da cena. Em seguida envia o arquivo local como primeiro frame ao
+endpoint image-to-video com `viduq2-turbo`. O prompt enviado junto da imagem
+preserva sujeito, ambiente e identidade visual e solicita movimento natural e
+movimento de câmera coerentes, sem texto, logos ou elementos desconectados.
 
-A chave é obrigatória quando `ViduQ2` for o provedor principal. Quando o
-provider principal permanece `StockMedia`, a mesma chave habilita apenas a
-animação opcional das imagens de fallback descrita abaixo. Sem a chave, o
-projeto inicia normalmente e conserva essas imagens estáticas. Nunca coloque a
-chave em `appsettings.json` ou no repositório; preencha apenas o `.env` local ou
-o gerenciador de segredos do ambiente.
+O schema de planejamento acompanha a configuração: com
+`AiVideoGeneration__Enabled=true`, no máximo
+`AiVideoGeneration__MaxVideosPerProject` imagens fotográficas/ilustrativas são
+planejadas como `ai_video`; o padrão é duas. As demais usam vídeos prontos de
+Pexels/Pixabay como `stock_video`. O pipeline reaplica o limite caso o modelo
+não obedeça ao prompt. Com `Enabled=false`, `ai_video` e `ai_image` são
+omitidos e essas cenas também usam `stock_video`.
+
+PNG, JPEG e WebP são enviados em Base64. A duração do Vidu é limitada a 1–10
+segundos. Áudio e BGM ficam desativados porque a pipeline aplica narração e
+música separadamente.
+
+Com `Enabled=false`, o projeto continua iniciando, mas uma cena `ai_video`
+produz um erro acionável em vez de buscar silenciosamente um stock video. Nunca
+coloque a chave em `appsettings.json` ou no repositório; preencha apenas o
+`.env` local ou o gerenciador de segredos do ambiente.
 
 ## Banco de mídia — Pexels e Pixabay
 
 Cenas `stock_video` pesquisam primeiro no Pexels e usam Pixabay como fallback.
-Os tipos `ai_video` e `ai_image` também usam o banco de mídia quando seus
-provedores visuais estão configurados como `StockMedia`, que é o padrão atual:
+Imagens-base das até duas cenas `ai_video` usam o provider de imagem
+configurado, atualmente StockMedia:
 
 ```text
-AiProviders__Video__Provider=StockMedia
 AiProviders__Image__Provider=StockMedia
 ```
 
-Nesse modo, `ai_video` exige um vídeo real. `ai_image`, `diagram` e `title`
-usam imagens reais do banco, eliminando placeholders do fluxo configurado como
-`StockMedia`. Os provedores de IA não foram removidos: para voltar ao Veo no
-futuro, altere somente
-`AiProviders__Video__Provider=GoogleVeo` e configure suas credenciais.
+StockMedia e vídeo por IA são capacidades independentes. O tipo `stock_video`
+nunca é desviado para Vidu/Veo quando encontra um vídeo real. O tipo `ai_video`
+nunca é resolvido como stock video: ele obtém uma imagem-base e usa
+`AiVideoGeneration` para animá-la.
 
 Para desenvolvimento offline, use:
 
@@ -568,10 +685,10 @@ Para desenvolvimento offline, use:
 StockMedia__Mode=Fake
 ```
 
-Nesse modo nenhuma API externa é chamada. O adaptador visual de vídeo requer
-`StockMedia__Mode=Real`; portanto, em desenvolvimento totalmente Fake, configure
-também `AiProviders__Video__Provider=Fake` e
-`AiProviders__Image__Provider=Fake`.
+Nesse modo nenhuma API externa é chamada. Em desenvolvimento totalmente Fake,
+configure `AiProviders__Image__Provider=Fake`,
+`AiVideoGeneration__Enabled=true` e
+`AiVideoGeneration__Provider=Fake`.
 
 O padrão atual usa as buscas reais:
 
@@ -584,26 +701,34 @@ StockMedia__ImageFallbackAnimation__Enabled=true
 StockMedia__ImageFallbackAnimation__Provider=ViduQ2
 StockMedia__CacheMinutes=1440
 
-AiProviders__Video__Provider=StockMedia
-AiProviders__Video__ImageToVideoModel=viduq2-turbo
-AiProviders__Video__ApiKey=...
+AiProviders__Image__Provider=StockMedia
+
+AiVideoGeneration__Enabled=true
+AiVideoGeneration__Provider=ViduQ2
+AiVideoGeneration__ImageToVideoModel=viduq2-turbo
+AiVideoGeneration__ApiKey=...
+AiVideoGeneration__MaxVideosPerProject=2
 
 Pexels__ApiKey=...
 Pixabay__ApiKey=...
 ```
 
-Com essa combinação, stock video continua prioritário. Quando Pexels e Pixabay
-não encontram um vídeo compatível e entregam uma imagem, o worker envia essa
-imagem ao Vidu Q2 como primeiro frame e solicita um MP4 com a duração aproximada
-da narração. Imagens reais usadas em cenas `ai_image` também são animadas. O
-Vidu não é chamado se a cena já recebeu um vídeo real, nem para os tipos
+Com essa combinação, stock video continua prioritário nas cenas
+`stock_video`. Cenas `ai_video` pesquisam uma imagem-base e sempre tentam
+convertê-la em vídeo por IA, respeitando o teto do projeto. Quando uma cena
+`stock_video` não encontra vídeo compatível e recebe uma imagem, o mesmo
+image-to-video só pode animá-la se ainda houver uma vaga livre nesse teto. O
+Vidu não é chamado se `stock_video` já recebeu um vídeo real, nem para
 `diagram` e `title`, que permanecem estáticos para preservar legibilidade.
 
-Se a chave estiver vazia, a narração passar de dez segundos ou o Vidu falhar, a
-imagem permanece como fallback e recebe o zoom suave normal do FFmpeg. O asset
-animado mantém provider/modelo/task do Vidu, mas a atribuição, licença e
-identificador da imagem original continuam em `source.json`; por isso a mesma
-imagem também é evitada ao regenerar o visual.
+Nas animações opcionais de fallback de `stock_video`, chave vazia, orçamento
+esgotado, narração acima de dez segundos ou falha do Vidu conservam a imagem
+com o zoom suave do FFmpeg.
+Em `ai_video`, configuração ausente ou falha é exposta na cena porque não há
+fallback silencioso para stock video. O asset animado mantém
+provider/modelo/task do Vidu, mas a atribuição, licença e identificador da
+imagem original continuam em `source.json`; por isso a mesma imagem também é
+evitada ao regenerar o visual.
 
 Crie as chaves nas páginas oficiais da
 [API do Pexels](https://www.pexels.com/api/) e da
@@ -678,25 +803,44 @@ AiProviders__Speech__LanguageCode
 AiProviders__Speech__OutputFormat
 AiProviders__Speech__Speed
 
-AiProviders__Video__Provider
-AiProviders__Video__Model
-AiProviders__Video__ApiKey
-AiProviders__Video__ImageToVideoModel
-AiProviders__Video__GoogleProjectId
-AiProviders__Video__Location
-AiProviders__Video__AspectRatio
-AiProviders__Video__Resolution
-AiProviders__Video__GenerateAudio
-AiProviders__Video__PollIntervalSeconds
-AiProviders__Video__TimeoutMinutes
-AiProviders__Video__MaxDownloadBytes
 AiProviders__Image__Provider
+
+AiVideoGeneration__Enabled
+AiVideoGeneration__Provider
+AiVideoGeneration__Model
+AiVideoGeneration__ImageToVideoModel
+AiVideoGeneration__ApiKey
+AiVideoGeneration__GoogleProjectId
+AiVideoGeneration__Location
+AiVideoGeneration__AspectRatio
+AiVideoGeneration__Resolution
+AiVideoGeneration__MaxVideosPerProject
+AiVideoGeneration__GenerateAudio
+AiVideoGeneration__PollIntervalSeconds
+AiVideoGeneration__TimeoutMinutes
+AiVideoGeneration__MaxDownloadBytes
 
 SceneGeneration__DesiredProjectDurationSeconds
 SceneGeneration__TargetSceneCount
 SceneGeneration__MinSceneDurationSeconds
 SceneGeneration__MaxSceneDurationSeconds
 ScriptGeneration__WordsPerMinute
+LongFormGeneration__Enabled
+LongFormGeneration__TextModel
+LongFormGeneration__RequestTimeoutMinutes
+LongFormGeneration__EstimatedWordsPerMinute
+LongFormGeneration__MinSceneDurationSeconds
+LongFormGeneration__PreferredSceneDurationSeconds
+LongFormGeneration__MaxSceneDurationSeconds
+LongFormGeneration__StockMediaTargetPercent
+
+EditorialQueue__Enabled
+EditorialQueue__AutoPublish
+EditorialQueue__PollIntervalMinutes
+EditorialQueue__PipelinePollIntervalSeconds
+EditorialQueue__MaxPublicationsPerDay
+EditorialQueue__MaxQuestionsPerBatch
+EditorialQueue__DefaultKind
 
 Thumbnail__Enabled
 Thumbnail__Width
@@ -782,6 +926,12 @@ Editar a narração invalida áudio e legenda. Editar apenas o prompt invalida
 somente o visual. Se o áudio exceder o vídeo em mais de aproximadamente 1,5 s,
 a cena fica em `NeedsReview` e o render é bloqueado.
 
+Retries do mesmo job `GenerateDraft` são incrementais. Roteiro, cenas,
+thumbnail, áudios, legendas e visuais que já estejam persistidos e tenham
+arquivo local válido são reutilizados; somente o que estiver ausente é gerado
+novamente. Já o botão **Gerar tudo novamente** agenda um job novo e mantém o
+comportamento explícito de recriar todas as etapas.
+
 O botão de renderização mostra o motivo do bloqueio quando ainda houver uma
 tarefa ativa ou alguma cena incompleta. O worker verifica periodicamente jobs
 que permaneceram em `Running` após reinício ou interrupção. Depois do prazo,
@@ -846,9 +996,9 @@ dos metadados de uso. Prompts, respostas completas, chaves e mídia base64 não
 são persistidos nessa tabela.
 
 Os preços ficam em `ApiPrices` e são escolhidos pelo instante da chamada,
-provedor, modelo, operação, resolução e presença de áudio. A migration
-`SeedPublicApiPrices` cadastra os preços públicos Standard/PAYG consultados em
-2026-07-26 para os modelos integrados atualmente:
+provedor, modelo, operação, resolução e presença de áudio. As migrations
+`SeedPublicApiPrices` e `SeedGoogleTtsPricing` cadastram preços públicos
+Standard/PAYG consultados nas datas registradas em cada versão:
 
 | Provedor/modelo | Unidade | Preço público cadastrado |
 | --- | --- | --- |
@@ -856,6 +1006,10 @@ provedor, modelo, operação, resolução e presença de áudio. A migration
 | OpenAI `gpt-5.6-terra` | 1 milhão de tokens, contexto curto | entrada US$ 2,50; cache US$ 0,25; saída US$ 15,00 |
 | OpenAI `gpt-image-2` | 1 milhão de tokens | texto de entrada US$ 5,00; cache US$ 1,25; imagem de saída US$ 30,00 |
 | ElevenLabs `eleven_multilingual_v2` / `eleven_v3` | crédito/caractere faturável | US$ 0,0001, equivalente a US$ 0,10 por 1.000 caracteres |
+| Google TTS `Standard` / `WaveNet` | caractere | US$ 0,000004, equivalente a US$ 4 por 1 milhão |
+| Google TTS `Neural2` / `Polyglot` | caractere | US$ 0,000016, equivalente a US$ 16 por 1 milhão |
+| Google TTS `Chirp3-HD` | caractere | US$ 0,00003, equivalente a US$ 30 por 1 milhão |
+| Google TTS `Studio` | caractere | US$ 0,00016, equivalente a US$ 160 por 1 milhão |
 | Vidu `viduq2` / `viduq2-turbo` | crédito retornado pela API | US$ 0,005 |
 | Google `veo-3.1-generate-001` | segundo, 720p ou 1080p | US$ 0,20 sem áudio; US$ 0,40 com áudio |
 
@@ -897,7 +1051,7 @@ infrastructure/
   Providers/
     Common/                    suporte HTTP compartilhado
     Images/                    implementação Fake de imagens
-    Speech/                    Fake e ElevenLabs
+    Speech/                    Fake, ElevenLabs e Google Cloud TTS
     StockMedia/                Pexels, Pixabay, Fake, cache, seleção e download
     Text/                      Fake e OpenAI
     Video/                     Fake, Google Veo, Vidu Q2 e duração

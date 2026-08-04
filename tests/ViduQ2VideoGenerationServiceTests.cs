@@ -118,6 +118,10 @@ public sealed class ViduQ2VideoGenerationServiceTests
             Assert.Equal(
                 "viduq2-turbo",
                 body.RootElement.GetProperty("model").GetString());
+            Assert.Contains(
+                "subject turns toward the camera",
+                body.RootElement.GetProperty("prompt").GetString(),
+                StringComparison.OrdinalIgnoreCase);
             Assert.StartsWith(
                 "data:image/webp;base64,",
                 body.RootElement
@@ -143,19 +147,17 @@ public sealed class ViduQ2VideoGenerationServiceTests
         return new ViduQ2VideoGenerationService(
             client,
             storage,
-            Options.Create(new AiProviderOptions
+            Options.Create(new AiVideoGenerationOptions
             {
-                Video = new VideoProviderOptions
-                {
-                    Provider = "ViduQ2",
-                    Model = "viduq2",
-                    ImageToVideoModel = "viduq2-turbo",
-                    ApiKey = "test-key",
-                    Resolution = "720p",
-                    PollIntervalSeconds = 0,
-                    TimeoutMinutes = 1,
-                    MaxDownloadBytes = 1024 * 1024
-                }
+                Enabled = true,
+                Provider = "ViduQ2",
+                Model = "viduq2",
+                ImageToVideoModel = "viduq2-turbo",
+                ApiKey = "test-key",
+                Resolution = "720p",
+                PollIntervalSeconds = 0,
+                TimeoutMinutes = 1,
+                MaxDownloadBytes = 1024 * 1024
             }),
             Options.Create(new WorkerOptions { MaxAttempts = 1 }));
     }

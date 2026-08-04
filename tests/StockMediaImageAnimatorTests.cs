@@ -133,7 +133,7 @@ public sealed class StockMediaImageAnimatorTests
     private static ViduStockMediaImageAnimator CreateAnimator(
         HttpMessageHandler handler,
         LocalFileStorage storage,
-        IOptions<AiProviderOptions> aiOptions)
+        IOptions<AiVideoGenerationOptions> aiVideoOptions)
     {
         var client = new HttpClient(handler)
         {
@@ -142,7 +142,7 @@ public sealed class StockMediaImageAnimatorTests
         var vidu = new ViduQ2VideoGenerationService(
             client,
             storage,
-            aiOptions,
+            aiVideoOptions,
             Options.Create(new WorkerOptions { MaxAttempts = 1 }));
         return new ViduStockMediaImageAnimator(
             vidu,
@@ -154,24 +154,22 @@ public sealed class StockMediaImageAnimatorTests
                     Provider = "ViduQ2"
                 }
             }),
-            aiOptions,
+            aiVideoOptions,
             NullLogger<ViduStockMediaImageAnimator>.Instance);
     }
 
-    private static IOptions<AiProviderOptions> ViduOptions(string apiKey) =>
-        Options.Create(new AiProviderOptions
+    private static IOptions<AiVideoGenerationOptions> ViduOptions(string apiKey) =>
+        Options.Create(new AiVideoGenerationOptions
         {
-            Video = new VideoProviderOptions
-            {
-                Provider = "StockMedia",
-                Model = "viduq2",
-                ImageToVideoModel = "viduq2-turbo",
-                ApiKey = apiKey,
-                Resolution = "720p",
-                PollIntervalSeconds = 0,
-                TimeoutMinutes = 1,
-                MaxDownloadBytes = 1024 * 1024
-            }
+            Enabled = true,
+            Provider = "ViduQ2",
+            Model = "viduq2",
+            ImageToVideoModel = "viduq2-turbo",
+            ApiKey = apiKey,
+            Resolution = "720p",
+            PollIntervalSeconds = 0,
+            TimeoutMinutes = 1,
+            MaxDownloadBytes = 1024 * 1024
         });
 
     private static async Task<StockMediaAsset> CreateSourceAsync(

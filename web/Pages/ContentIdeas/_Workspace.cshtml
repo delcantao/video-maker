@@ -35,6 +35,14 @@
                     </label>
                     <div class="ideas-form-row">
                         <label>
+                            <span>Formato</span>
+                            <select asp-for="Input.Kind">
+                                <option value="@ProjectKind.YouTubeShort">Short</option>
+                                <option value="@ProjectKind.Standard">Vídeo curto</option>
+                                <option value="@ProjectKind.LongForm">Vídeo longo</option>
+                            </select>
+                        </label>
+                        <label>
                             <span>Personagem</span>
                             <select asp-for="Input.CharacterId">
                                 @foreach (var character in Model.Characters)
@@ -92,7 +100,7 @@
                                 <span class="ideas-priority @idea.Priority.ToString().ToLowerInvariant()"></span>
                                 <span>
                                     <strong>@idea.Question</strong>
-                                    <small>@(idea.Category ?? "Sem categoria") · @idea.Status</small>
+                                    <small>@idea.Kind · @(idea.Category ?? "Sem categoria") · @idea.Status</small>
                                 </span>
                             </a>
                         }
@@ -115,6 +123,7 @@
                 <div class="ideas-detail-heading">
                     <div>
                         <span class="ideas-source">MANUAL</span>
+                        <span class="ideas-source">@selected.Kind</span>
                         <span class="ideas-status @selected.Status.ToString().ToLowerInvariant()">@selected.Status</span>
                         <span class="ideas-priority-label">@selected.Priority</span>
                     </div>
@@ -286,6 +295,14 @@
                                 <textarea asp-for="Edit.Idea" rows="4" required maxlength="2000"></textarea>
                             </label>
                             <div class="ideas-form-row">
+                                <label>
+                                    <span>Formato</span>
+                                    <select asp-for="Edit.Kind">
+                                        <option value="@ProjectKind.YouTubeShort">Short</option>
+                                        <option value="@ProjectKind.Standard">Vídeo curto</option>
+                                        <option value="@ProjectKind.LongForm">Vídeo longo</option>
+                                    </select>
+                                </label>
                                 <label>
                                     <span>Personagem</span>
                                     <select asp-for="Edit.CharacterId">

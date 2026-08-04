@@ -49,6 +49,147 @@ public sealed class FakeProviderTests
             Assert.InRange(scene.SuggestedVideoDurationSeconds, 5, 8);
             Assert.Contains("no text", scene.VisualPrompt, StringComparison.OrdinalIgnoreCase);
         });
+        Assert.DoesNotContain(
+            scenes,
+            scene => scene.VisualType == "ai_video");
+        Assert.DoesNotContain(
+            scenes,
+            scene => scene.VisualType == "ai_image");
+        Assert.Contains(
+            scenes,
+            scene => scene.VisualType == "stock_video");
+    }
+
+    [Fact]
+    public async Task FakeLongFormScenesFollowStockMediaTarget()
+    {
+        var service = new FakeTextGenerationService(
+            Options.Create(FakeOptions()));
+        var script = await service.GenerateScriptAsync(
+            new ScriptGenerationRequest
+            {
+                OriginalQuestion = "Como as florestas regulam o clima?",
+                UseNaturalLength = true
+            },
+            CancellationToken.None);
+
+        var scenes = await service.GenerateScenesAsync(
+            new SceneGenerationRequest
+            {
+                OriginalQuestion = "Como as florestas regulam o clima?",
+                Script = script.FullNarration,
+                DesiredDurationSeconds = 80,
+                TargetSceneCount = 8,
+                MinSceneDurationSeconds = 8,
+                MaxSceneDurationSeconds = 12,
+                PreferStockMedia = true,
+                StockMediaTargetPercent = 75,
+                ReplaceStaticImagesWithAiVideo = true,
+                MaxAiVideoScenes = 2
+            },
+            CancellationToken.None);
+
+        Assert.Equal(6, scenes.Count(scene => scene.VisualType == "stock_video"));
+        Assert.Equal(2, scenes.Count(scene => scene.VisualType == "ai_video"));
+        Assert.DoesNotContain(
+            scenes,
+            scene => scene.VisualType == "ai_image");
+    }
+
+    [Fact]
+    public async Task PipelineCapsNonCompliantAiVideoPlanAndUsesStockVideo()
+    {
+        using var environment = new TestEnvironment();
+        var databaseOptions = new DbContextOptionsBuilder<VideoMakerDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+        await using var db = new VideoMakerDbContext(databaseOptions);
+        var project = new VideoProject
+        {
+            CharacterId = Guid.NewGuid(),
+            CharacterName = "Inaê",
+            CharacterSystemPrompt = "Narre de forma clara.",
+            VoiceProvider = "Fake",
+            OriginalQuestion = "Como os satélites se comunicam?",
+            Title = "Comunicação por satélite",
+            DesiredDurationSeconds = 30,
+            TargetSceneCount = 6,
+            MinSceneDurationSeconds = 3,
+            MaxSceneDurationSeconds = 6,
+            Script = new Script
+            {
+                Title = "Comunicação por satélite",
+                FullText =
+                    "Satélites recebem sinais enviados por antenas terrestres. " +
+                    "Eles processam as frequências e retransmitem os dados para " +
+                    "outras regiões. A órbita, a potência e a latência afetam " +
+                    "a qualidade final da comunicação."
+            }
+        };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync(CancellationToken.None);
+
+        var pipeline = new ProjectPipeline(
+            db,
+            new CharacterService(db, environment.AiOptions),
+            new AllAiVideoTextGenerationService(),
+            new FakeTextToSpeechService(
+                environment.Storage,
+                environment.AiOptions),
+            new FakeImageGenerationService(
+                environment.Storage,
+                environment.AiOptions),
+            new FakeVideoGenerationService(
+                environment.Storage,
+                environment.AiOptions,
+                environment.FfmpegOptions,
+                NullLogger<FakeVideoGenerationService>.Instance),
+            new NullStockMediaService(),
+            new NullStockMediaImageAnimator(),
+            new FfmpegVideoRenderer(
+                environment.Storage,
+                environment.FfmpegOptions,
+                environment.ThumbnailOptions,
+                new BackgroundMusicPlaylistSelector(),
+                NullLogger<FfmpegVideoRenderer>.Instance),
+            new ThumbnailGenerationService(
+                new FakeThumbnailBackgroundGenerationService(
+                    environment.AiOptions),
+                new ThumbnailComposer(environment.ThumbnailOptions.Value),
+                environment.Storage,
+                environment.ThumbnailOptions),
+            new NullYouTubeService(),
+            environment.Storage,
+            Options.Create(new AiVideoGenerationOptions
+            {
+                Enabled = true,
+                Provider = "Fake",
+                MaxVideosPerProject = 2
+            }),
+            environment.SceneGenerationOptions,
+            Options.Create(new LongFormGenerationOptions()),
+            environment.ThumbnailOptions);
+
+        await pipeline.ExecuteAsync(
+            new ProjectJob
+            {
+                ProjectId = project.Id,
+                Type = JobType.GenerateScenes,
+                Attempts = 1
+            },
+            CancellationToken.None);
+
+        Assert.Equal(
+            2,
+            project.Scenes.Count(
+                scene => scene.VisualType == VisualType.AiVideo));
+        Assert.Equal(
+            4,
+            project.Scenes.Count(
+                scene => scene.VisualType == VisualType.StockVideo));
+        Assert.DoesNotContain(
+            project.Scenes,
+            scene => scene.VisualType == VisualType.AiImage);
     }
 
     [Fact]
@@ -319,8 +460,9 @@ public sealed class FakeProviderTests
                 environment.ThumbnailOptions),
             new NullYouTubeService(),
             environment.Storage,
-            environment.AiOptions,
+            environment.AiVideoOptions,
             environment.SceneGenerationOptions,
+            Options.Create(new LongFormGenerationOptions()),
             environment.ThumbnailOptions);
 
         await pipeline.ExecuteAsync(
@@ -353,6 +495,7 @@ public sealed class FakeProviderTests
         Assert.Equal(60, completed.Scenes.Sum(scene => scene.DurationSeconds));
         Assert.All(completed.Scenes, scene =>
         {
+            Assert.Equal(2, scene.AttemptCount);
             Assert.NotNull(scene.AudioDurationSeconds);
             Assert.Contains(scene.Assets, asset => asset.Type == AssetType.Audio);
             Assert.Contains(scene.Assets, asset => asset.Type == AssetType.Subtitle);
@@ -372,6 +515,157 @@ public sealed class FakeProviderTests
             await SixLabors.ImageSharp.Image.LoadAsync(thumbnailPath);
         Assert.Equal(1280, thumbnail.Width);
         Assert.Equal(720, thumbnail.Height);
+    }
+
+    [Fact]
+    public async Task DraftRetryPreservesCompletedPaidStages()
+    {
+        using var environment = new TestEnvironment();
+        var databaseOptions = new DbContextOptionsBuilder<VideoMakerDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+        await using var db = new VideoMakerDbContext(databaseOptions);
+        var project = new VideoProject
+        {
+            OriginalQuestion = "Como as marÃ©s se formam?",
+            Title = "FormaÃ§Ã£o das marÃ©s"
+        };
+        db.Characters.Add(new Character
+        {
+            Id = DefaultCharacters.InaeId,
+            Name = "InaÃª",
+            Description = "Narradora de teste.",
+            SystemPrompt = "Narre de forma clara.",
+            VoiceProvider = "Fake",
+            IsDefault = true,
+            IsActive = true
+        });
+        db.Projects.Add(project);
+        await db.SaveChangesAsync(CancellationToken.None);
+
+        var aiVideoOptions = Options.Create(new AiVideoGenerationOptions
+        {
+            Enabled = true,
+            Provider = "Fake",
+            MaxVideosPerProject = 12
+        });
+        var pipeline = new ProjectPipeline(
+            db,
+            new CharacterService(db, environment.AiOptions),
+            new FakeTextGenerationService(environment.AiOptions),
+            new FakeTextToSpeechService(
+                environment.Storage,
+                environment.AiOptions),
+            new FakeImageGenerationService(
+                environment.Storage,
+                environment.AiOptions),
+            new FakeVideoGenerationService(
+                environment.Storage,
+                environment.AiOptions,
+                environment.FfmpegOptions,
+                NullLogger<FakeVideoGenerationService>.Instance),
+            new NullStockMediaService(),
+            new NullStockMediaImageAnimator(),
+            new FfmpegVideoRenderer(
+                environment.Storage,
+                environment.FfmpegOptions,
+                environment.ThumbnailOptions,
+                new BackgroundMusicPlaylistSelector(),
+                NullLogger<FfmpegVideoRenderer>.Instance),
+            new ThumbnailGenerationService(
+                new FakeThumbnailBackgroundGenerationService(
+                    environment.AiOptions),
+                new ThumbnailComposer(environment.ThumbnailOptions.Value),
+                environment.Storage,
+                environment.ThumbnailOptions),
+            new NullYouTubeService(),
+            environment.Storage,
+            aiVideoOptions,
+            environment.SceneGenerationOptions,
+            Options.Create(new LongFormGenerationOptions()),
+            environment.ThumbnailOptions);
+
+        await pipeline.ExecuteAsync(
+            new ProjectJob
+            {
+                ProjectId = project.Id,
+                Type = JobType.GenerateDraft,
+                Attempts = 1
+            },
+            CancellationToken.None);
+
+        var scriptId = project.Script!.Id;
+        var sceneIds = project.Scenes
+            .OrderBy(scene => scene.Order)
+            .Select(scene => scene.Id)
+            .ToArray();
+        Assert.All(project.Scenes, scene => Assert.Equal(2, scene.AttemptCount));
+
+        var missingScene = project.Scenes.OrderBy(scene => scene.Order).Last();
+        var missingVisual = missingScene.Assets.Single(
+            asset => asset.Type is AssetType.Image or AssetType.Video);
+        environment.Storage.Delete(missingVisual.FilePath);
+        db.Assets.Remove(missingVisual);
+        missingScene.Assets.Remove(missingVisual);
+        missingScene.Status = SceneStatus.AudioReady;
+
+        var thumbnailPath = environment.Storage.GetAbsolutePath(
+            project.ThumbnailPath!);
+        var preservedThumbnailTimestamp =
+            new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(
+            thumbnailPath,
+            preservedThumbnailTimestamp);
+        await db.SaveChangesAsync(CancellationToken.None);
+
+        await pipeline.ExecuteAsync(
+            new ProjectJob
+            {
+                ProjectId = project.Id,
+                Type = JobType.GenerateDraft,
+                Attempts = 2
+            },
+            CancellationToken.None);
+
+        db.ChangeTracker.Clear();
+        var resumed = await db.Projects
+            .Include(value => value.Script)
+            .Include(value => value.Scenes)
+                .ThenInclude(scene => scene.Assets)
+            .SingleAsync(
+                value => value.Id == project.Id,
+                CancellationToken.None);
+        Assert.Equal(scriptId, resumed.Script!.Id);
+        Assert.Equal(
+            sceneIds,
+            resumed.Scenes
+                .OrderBy(scene => scene.Order)
+                .Select(scene => scene.Id)
+                .ToArray());
+        Assert.All(
+            resumed.Scenes.Where(scene => scene.Id != missingScene.Id),
+            scene => Assert.Equal(2, scene.AttemptCount));
+        Assert.Equal(
+            3,
+            resumed.Scenes.Single(scene => scene.Id == missingScene.Id)
+                .AttemptCount);
+        Assert.All(
+            resumed.Scenes,
+            scene =>
+            {
+                Assert.Contains(
+                    scene.Assets,
+                    asset => asset.Type == AssetType.Audio);
+                Assert.Contains(
+                    scene.Assets,
+                    asset => asset.Type == AssetType.Subtitle);
+                Assert.Contains(
+                    scene.Assets,
+                    asset => asset.Type is AssetType.Image or AssetType.Video);
+            });
+        Assert.Equal(
+            preservedThumbnailTimestamp,
+            File.GetLastWriteTimeUtc(thumbnailPath));
     }
 
     [Theory]
@@ -459,8 +753,9 @@ public sealed class FakeProviderTests
                 environment.ThumbnailOptions),
             new NullYouTubeService(),
             environment.Storage,
-            environment.AiOptions,
+            environment.AiVideoOptions,
             environment.SceneGenerationOptions,
+            Options.Create(new LongFormGenerationOptions()),
             environment.ThumbnailOptions);
 
         await pipeline.ExecuteAsync(
@@ -483,23 +778,217 @@ public sealed class FakeProviderTests
         Assert.Equal("ViduQ2", visual.Provider);
         Assert.Equal("vidu-new-task", visual.ExternalJobId);
         Assert.Contains("\"provider\":\"Pexels\"", visual.SourceMetadataJson);
+        Assert.Equal(VisualType.StockVideo, savedScene.VisualType);
         Assert.NotNull(animator.Request);
         Assert.Equal(newSource.LocalPath, animator.Request.FirstFrameImagePath);
-        var excludedAssets = visualType == VisualType.StockVideo
-            ? stockMedia.Request!.ExcludedAssets
-            : imageGeneration.Request!.ExcludedStockMediaAssets;
         Assert.Contains(
-            excludedAssets,
+            stockMedia.Request!.ExcludedAssets,
             item =>
                 item.Provider == "Pexels" &&
                 item.ProviderAssetId == "old-source");
+    }
+
+    [Fact]
+    public async Task StockImageFallbackDoesNotExceedAiVideoProjectLimit()
+    {
+        using var environment = new TestEnvironment();
+        var databaseOptions = new DbContextOptionsBuilder<VideoMakerDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+        await using var db = new VideoMakerDbContext(databaseOptions);
+        var reservedScenes = Enumerable.Range(1, 2)
+            .Select(index => new Scene
+            {
+                Order = index,
+                Narration = $"Narração reservada {index}.",
+                DurationSeconds = 6,
+                VisualType = VisualType.AiVideo,
+                Prompt = $"abstract concept {index}",
+                Status = SceneStatus.AudioReady
+            })
+            .ToArray();
+        var stockScene = new Scene
+        {
+            Order = 3,
+            Narration = "Narração da mídia pública.",
+            DurationSeconds = 6,
+            AudioDurationSeconds = 6,
+            VisualType = VisualType.StockVideo,
+            Prompt = "public satellite antenna footage",
+            Status = SceneStatus.AudioReady
+        };
+        var project = new VideoProject
+        {
+            CharacterId = Guid.NewGuid(),
+            CharacterName = "Inaê",
+            CharacterSystemPrompt = "Narre de forma clara.",
+            VoiceProvider = "Fake",
+            OriginalQuestion = "Como satélites trocam dados?",
+            Title = "Comunicação por satélite",
+            Scenes = [.. reservedScenes, stockScene]
+        };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync(CancellationToken.None);
+
+        var source = StockImage("stock-fallback");
+        var stockMedia = new CapturingStockMediaService(source);
+        var animator = new CapturingStockMediaImageAnimator();
+        var pipeline = new ProjectPipeline(
+            db,
+            new CharacterService(db, environment.AiOptions),
+            new FakeTextGenerationService(environment.AiOptions),
+            new FakeTextToSpeechService(
+                environment.Storage,
+                environment.AiOptions),
+            new FakeImageGenerationService(
+                environment.Storage,
+                environment.AiOptions),
+            new FakeVideoGenerationService(
+                environment.Storage,
+                environment.AiOptions,
+                environment.FfmpegOptions,
+                NullLogger<FakeVideoGenerationService>.Instance),
+            stockMedia,
+            animator,
+            new FfmpegVideoRenderer(
+                environment.Storage,
+                environment.FfmpegOptions,
+                environment.ThumbnailOptions,
+                new BackgroundMusicPlaylistSelector(),
+                NullLogger<FfmpegVideoRenderer>.Instance),
+            new ThumbnailGenerationService(
+                new FakeThumbnailBackgroundGenerationService(
+                    environment.AiOptions),
+                new ThumbnailComposer(environment.ThumbnailOptions.Value),
+                environment.Storage,
+                environment.ThumbnailOptions),
+            new NullYouTubeService(),
+            environment.Storage,
+            Options.Create(new AiVideoGenerationOptions
+            {
+                Enabled = true,
+                Provider = "ViduQ2",
+                MaxVideosPerProject = 2
+            }),
+            environment.SceneGenerationOptions,
+            Options.Create(new LongFormGenerationOptions()),
+            environment.ThumbnailOptions);
+
+        await pipeline.ExecuteAsync(
+            new ProjectJob
+            {
+                ProjectId = project.Id,
+                SceneId = stockScene.Id,
+                Type = JobType.RegenerateSceneVisual
+            },
+            CancellationToken.None);
+
+        Assert.Null(animator.Request);
+        var asset = Assert.Single(stockScene.Assets);
+        Assert.Equal(AssetType.Image, asset.Type);
+        Assert.Equal("Pexels", asset.Provider);
+    }
+
+    [Fact]
+    public async Task AiVideoUsesGeneratedImageAsFirstFrameWithScenePrompt()
+    {
+        using var environment = new TestEnvironment();
+        var databaseOptions = new DbContextOptionsBuilder<VideoMakerDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+        await using var db = new VideoMakerDbContext(databaseOptions);
+        var scene = new Scene
+        {
+            Order = 1,
+            Narration = "A floresta troca umidade com a atmosfera.",
+            DurationSeconds = 8,
+            VisualType = VisualType.AiVideo,
+            Prompt =
+                "Aerial rainforest canopy releasing mist, slow cinematic push in.",
+            Status = SceneStatus.ScriptReady
+        };
+        var project = new VideoProject
+        {
+            CharacterId = Guid.NewGuid(),
+            CharacterName = "Inaê",
+            CharacterSystemPrompt = "Narre de forma clara.",
+            VoiceProvider = "Fake",
+            OriginalQuestion = "Como a floresta influencia a chuva?",
+            Title = "Floresta e chuva",
+            Scenes = [scene]
+        };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync(CancellationToken.None);
+
+        var seedSource = StockImage("seed-source");
+        var imageGeneration =
+            new CapturingStockMediaImageGenerationService(seedSource);
+        var aiVideo = new CapturingAiVideoGenerationService();
+        var pipeline = new ProjectPipeline(
+            db,
+            new CharacterService(db, environment.AiOptions),
+            new FakeTextGenerationService(environment.AiOptions),
+            new FakeTextToSpeechService(
+                environment.Storage,
+                environment.AiOptions),
+            imageGeneration,
+            aiVideo,
+            new NullStockMediaService(),
+            new NullStockMediaImageAnimator(),
+            new FfmpegVideoRenderer(
+                environment.Storage,
+                environment.FfmpegOptions,
+                environment.ThumbnailOptions,
+                new BackgroundMusicPlaylistSelector(),
+                NullLogger<FfmpegVideoRenderer>.Instance),
+            new ThumbnailGenerationService(
+                new FakeThumbnailBackgroundGenerationService(
+                    environment.AiOptions),
+                new ThumbnailComposer(environment.ThumbnailOptions.Value),
+                environment.Storage,
+                environment.ThumbnailOptions),
+            new NullYouTubeService(),
+            environment.Storage,
+            Options.Create(new AiVideoGenerationOptions
+            {
+                Enabled = true,
+                Provider = "ViduQ2",
+                ImageToVideoModel = "viduq2-turbo",
+                Resolution = "720p"
+            }),
+            environment.SceneGenerationOptions,
+            Options.Create(new LongFormGenerationOptions()),
+            environment.ThumbnailOptions);
+
+        await pipeline.ExecuteAsync(
+            new ProjectJob
+            {
+                ProjectId = project.Id,
+                SceneId = scene.Id,
+                Type = JobType.RegenerateSceneVisual
+            },
+            CancellationToken.None);
+
+        Assert.NotNull(imageGeneration.Request);
+        var videoRequest = Assert.IsType<VideoGenerationRequest>(
+            aiVideo.Request);
+        Assert.Equal(seedSource.LocalPath, videoRequest.FirstFrameImagePath);
+        Assert.Equal("viduq2-turbo", videoRequest.Model);
+        Assert.Equal("720p", videoRequest.Resolution);
+        Assert.Contains(scene.Prompt, videoRequest.Prompt);
+        Assert.Contains("supplied image as the first frame", videoRequest.Prompt);
+        var asset = Assert.Single(scene.Assets);
+        Assert.Equal(AssetType.Video, asset.Type);
+        Assert.Equal("ViduQ2", asset.Provider);
+        Assert.Contains(
+            "\"providerAssetId\":\"seed-source\"",
+            asset.SourceMetadataJson);
     }
 
     private static AiProviderOptions FakeOptions() => new()
     {
         Text = new TextProviderOptions { Provider = "Fake" },
         Speech = new SpeechProviderOptions { Provider = "Fake" },
-        Video = new VideoProviderOptions { Provider = "Fake" },
         Image = new ImageProviderOptions { Provider = "Fake" },
         Fake = new FakeProviderOptions { DelayMilliseconds = 0 }
     };
@@ -569,6 +1058,12 @@ public sealed class FakeProviderTests
         public TestEnvironment()
         {
             AiOptions = Options.Create(FakeOptions());
+            AiVideoOptions = Options.Create(new AiVideoGenerationOptions
+            {
+                Enabled = true,
+                Provider = "Fake",
+                MaxVideosPerProject = 12
+            });
             SceneGenerationOptions = Options.Create(new SceneGenerationOptions());
             FfmpegOptions = Options.Create(new FfmpegOptions
             {
@@ -593,6 +1088,7 @@ public sealed class FakeProviderTests
         }
 
         public IOptions<AiProviderOptions> AiOptions { get; }
+        public IOptions<AiVideoGenerationOptions> AiVideoOptions { get; }
         public IOptions<SceneGenerationOptions> SceneGenerationOptions { get; }
         public IOptions<FfmpegOptions> FfmpegOptions { get; }
         public IOptions<ThumbnailOptions> ThumbnailOptions { get; }
@@ -613,6 +1109,32 @@ public sealed class FakeProviderTests
             StockMediaSearchRequest request,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<StockMediaAsset?>(null);
+    }
+
+    private sealed class AllAiVideoTextGenerationService
+        : ITextGenerationService
+    {
+        public Task<GeneratedScript> GenerateScriptAsync(
+            ScriptGenerationRequest request,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<GeneratedScene>> GenerateScenesAsync(
+            SceneGenerationRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<GeneratedScene>>(
+                Enumerable.Range(1, request.TargetSceneCount)
+                    .Select(index => new GeneratedScene
+                    {
+                        Order = index,
+                        Narration = $"Narração da cena {index}.",
+                        VisualType = "ai_video",
+                        VisualPrompt =
+                            $"Satellite communication scene {index}, no text.",
+                        Caption = $"Cena {index}",
+                        SuggestedVideoDurationSeconds = 5
+                    })
+                    .ToArray());
     }
 
     private sealed class CapturingStockMediaService(StockMediaAsset result)
@@ -670,6 +1192,28 @@ public sealed class FakeProviderTests
                 ExternalJobId = "vidu-new-task",
                 DurationSeconds = request.DurationSeconds,
                 SourceAsset = source
+            });
+        }
+    }
+
+    private sealed class CapturingAiVideoGenerationService
+        : IVideoGenerationService
+    {
+        public VideoGenerationRequest? Request { get; private set; }
+
+        public Task<VideoGenerationResult> GenerateAsync(
+            VideoGenerationRequest request,
+            CancellationToken cancellationToken)
+        {
+            Request = request;
+            return Task.FromResult(new VideoGenerationResult
+            {
+                VideoFilePath =
+                    "projects/test/scenes/test/ai-video.mp4",
+                Provider = "ViduQ2",
+                Model = request.Model ?? "viduq2-turbo",
+                ExternalJobId = "vidu-ai-task",
+                DurationSeconds = request.DurationSeconds
             });
         }
     }

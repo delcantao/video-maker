@@ -49,6 +49,9 @@ a ficar soltas na raiz do projeto quando pertencem claramente a
   estado somente em memória.
 - Jobs transitórios usam tentativas limitadas e backoff. Falhas permanentes
   precisam produzir mensagem útil ao usuário.
+- Uma nova tentativa do mesmo `GenerateDraft` deve retomar o checkpoint
+  persistido. Não repita roteiro, cenas, thumbnail, áudio ou visual pago que
+  já possua arquivo local válido.
 - A recuperação de jobs abandonados deve preservar assets válidos e restaurar
   uma cena pronta ou em revisão quando possível.
 - Renderização só pode ser liberada quando não houver jobs ativos e todas as
@@ -60,6 +63,10 @@ a ficar soltas na raiz do projeto quando pertencem claramente a
   formar uma combinação matematicamente possível.
 - Em Shorts, sugestões da IA são limitadas automaticamente à capacidade das
   cenas. Com seis cenas de 5–9 s, a duração aceita é 30–54 s.
+- Em `LongForm`, não imponha duração ou quantidade de palavras ao roteiro. A
+  resposta do modelo define o plano, e a contagem de palavras precisa resultar
+  em uma quantidade matematicamente válida de cenas dentro do perfil
+  configurado.
 - A duração real da narração passa a ser a duração efetiva da cena.
 - Quando o áudio excede o visual além da tolerância atual, a cena entra em
   `NeedsReview`; a interface deve explicar como revisar e salvar a cena.
@@ -74,13 +81,27 @@ a ficar soltas na raiz do projeto quando pertencem claramente a
   testes.
 - O padrão visual atual é mídia real de banco de mídia, não geração por IA:
   Pexels primeiro e Pixabay como fallback.
+- Vídeos longos também mantêm StockMedia prioritário. O alvo configurável é
+  aproximadamente 75%; IA, diagramas e títulos ficam para trechos em que mídia
+  real não represente o conteúdo com fidelidade.
 - Google Veo e Vidu Q2 permanecem disponíveis e configuráveis para uso futuro.
   Não os remova ao alterar o provider padrão.
+- Separe `stock_video` de `ai_video`: stock busca vídeo real diretamente;
+  vídeo IA usa sua própria seção `AiVideoGeneration`, obtém primeiro uma
+  imagem-base pelo provider de imagem e envia essa imagem mais o prompt da cena
+  ao provider image-to-video. Não faça fallback silencioso de `ai_video` para
+  stock video quando a configuração de IA estiver ausente ou falhar.
+- `AiVideoGeneration:MaxVideosPerProject` limita todas as novas animações por
+  IA do projeto; o padrão atual é dois. O prompt e o pipeline devem aplicar o
+  teto mesmo quando o provider retornar mais cenas `ai_video`.
+- Fotografias/ilustrações que excederem o teto, ou que forem planejadas com
+  vídeo IA desabilitado, usam `stock_video` de Pexels/Pixabay em vez de
+  `ai_image`. Preserve `diagram`/`title` estáticos.
 - Em cenas `stock_video`, preserve vídeos reais como primeira escolha. Quando
   todos os providers retornarem apenas uma imagem, o fallback configurável pode
-  animá-la com Vidu Q2; ausência de chave, duração acima do limite ou falha do
-  Vidu conserva a imagem estática. Aplique a mesma animação às imagens reais de
-  cenas `ai_image`; preserve `diagram` e `title` estáticos para legibilidade.
+  animá-la com Vidu Q2 somente se ainda houver orçamento de vídeo IA. Ausência
+  de chave, orçamento, duração acima do limite ou falha conserva a imagem
+  estática. Preserve `diagram` e `title` estáticos para legibilidade.
 - Em `StockMedia:Mode=Real`, não mascare erro com `fake-image`. Fallback Fake só
   pertence ao modo explicitamente Fake.
 - Ao regenerar stock media, exclua o asset visual atual. Para vídeos, descarte
@@ -98,11 +119,16 @@ a ficar soltas na raiz do projeto quando pertencem claramente a
 - O roteiro responde diretamente à pergunta, tem começo, desenvolvimento e
   encerramento perceptíveis, mas não imprime rótulos narrativos.
 - O texto deve ser natural para fala, sem Markdown, instruções visuais ou
-  informações inventadas, e deve respeitar aproximadamente a duração.
+  informações inventadas. Respeite aproximadamente a duração nos formatos que
+  a definem; em `LongForm`, a extensão útil da resposta determina a duração.
 - O personagem é resolvido antes da geração e seus dados relevantes são
   copiados para o projeto, garantindo consistência histórica.
 - Para ElevenLabs `eleven_v3`, não envie `previous_text` ou `next_text`; o
   provider não suporta esses campos nesse modelo. Outros modelos podem usá-los.
+- Google Cloud TTS é a alternativa configurável de voz e autentica por
+  Application Default Credentials. Preserve as marcas SSML para alinhamento,
+  o fallback proporcional baseado na duração real do WAV e o rastreamento de
+  caracteres faturáveis; não persista o JSON da conta de serviço.
 
 ### Thumbnails
 
@@ -168,6 +194,20 @@ a ficar soltas na raiz do projeto quando pertencem claramente a
 - Mensagens gravadas em `Comments.RejectionReason` não podem ultrapassar os
   500 caracteres definidos no modelo. Uma falha de análise não deve derrubar
   o restante do ciclo.
+
+### Fila editorial
+
+- O cadastro em lote apenas persiste perguntas; normalização, embedding,
+  geração, render e publicação pertencem ao worker.
+- Preserve `Question.TargetKind` e `GeneratedVideo.Kind` até criar o projeto:
+  `YouTubeShort`, `Standard` e `LongForm` usam seus próprios perfis.
+- Perguntas editoriais repetidas não podem entrar em produção. Compare texto
+  normalizado com perguntas e projetos e use embeddings para a barreira
+  semântica entre pipelines.
+- `EditorialQueue:MaxPublicationsPerDay` limita reservas e uploads automáticos
+  por dia UTC. Não conte a fila editorial no limite separado dos Shorts.
+- A automação inicia desativada. Publicação ainda exige `AutoPublish`, conexão
+  OAuth válida e permissão `youtube.upload`.
 
 ### Custos
 

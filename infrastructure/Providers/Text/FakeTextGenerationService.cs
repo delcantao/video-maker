@@ -27,14 +27,22 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
             .Append("Depois, acompanhamos o que muda ao longo do processo e quais efeitos aparecem no mundo real. ")
             .Append("Um exemplo concreto ajuda a ligar a explicação abstrata a algo familiar do cotidiano. ")
             .Append("Com essas peças reunidas, a resposta passa a seguir uma sequência lógica. ")
-            .Append(conclusion)
-            .ToString();
+            .Append(conclusion);
+        if (request.UseNaturalLength)
+        {
+            narration
+                .Append(" Em uma explicação aprofundada, também é importante separar o que inicia o fenômeno do que apenas acontece como consequência. ")
+                .Append("Essa distinção evita conclusões rápidas e permite acompanhar cada etapa sem perder a relação com a pergunta original. ")
+                .Append("Ao comparar situações diferentes, conseguimos perceber quais condições realmente mudam o resultado e quais permanecem constantes. ")
+                .Append("Os detalhes ganham sentido quando são organizados nessa ordem, porque deixam de parecer fatos isolados e passam a formar um mecanismo completo. ")
+                .Append("Por fim, voltamos ao problema inicial com elementos suficientes para compreender não apenas o que acontece, mas também por que acontece.");
+        }
 
         return new GeneratedScript
         {
             Title = topic,
             Hook = hook,
-            FullNarration = narration,
+            FullNarration = narration.ToString(),
             Conclusion = conclusion,
             YouTubeDescription =
                 $"Entenda de forma direta os mecanismos por trás de {topic.ToLowerInvariant()}.",
@@ -56,24 +64,48 @@ public sealed partial class FakeTextGenerationService(IOptions<AiProviderOptions
         await DelayAsync(cancellationToken);
         var durations = SceneDurationPlanner.Create(request);
         var narrations = SplitNarration(request.Script, request.TargetSceneCount);
+        var aiVideoEnabled =
+            request.ReplaceStaticImagesWithAiVideo &&
+            request.MaxAiVideoScenes > 0;
+        var generatedImageType = aiVideoEnabled
+            ? "ai_video"
+            : "stock_video";
         var visualTypes = new[]
         {
             "title",
             "diagram",
-            "ai_image",
+            generatedImageType,
             "diagram",
-            "ai_video",
-            "ai_image",
+            generatedImageType,
+            generatedImageType,
             "title"
         };
 
+        var aiVideoCount = 0;
         return narrations.Select((narration, index) =>
         {
+            var visualType = request.PreferStockMedia
+                ? index % 4 == 3
+                    ? generatedImageType
+                    : "stock_video"
+                : visualTypes[index % visualTypes.Length];
+            if (visualType == "ai_video")
+            {
+                if (aiVideoCount >= request.MaxAiVideoScenes)
+                {
+                    visualType = "stock_video";
+                }
+                else
+                {
+                    aiVideoCount++;
+                }
+            }
+
             return new GeneratedScene
             {
                 Order = index + 1,
                 Narration = narration,
-                VisualType = visualTypes[index % visualTypes.Length],
+                VisualType = visualType,
                 VisualPrompt =
                     $"Educational visual about {NormalizeQuestion(request.OriginalQuestion)}, " +
                     $"scene {index + 1}, clear subject, simple environment, natural motion, " +

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure;
 using VideoMaker.Infrastructure.Data;
@@ -106,6 +107,7 @@ public static class ApiEndpoints
         HttpResponse response,
         VideoMakerDbContext db,
         ICharacterService characters,
+        IOptions<LongFormGenerationOptions> longFormGenerationOptions,
         CancellationToken cancellationToken)
     {
         var input = await ReadCreateRequestAsync(request, cancellationToken);
@@ -126,6 +128,16 @@ public static class ApiEndpoints
             });
         }
 
+        var kind = ParseCreateProjectKind(input.Kind);
+        var longFormOptions = longFormGenerationOptions.Value;
+        if (kind == ProjectKind.LongForm && !longFormOptions.Enabled)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["kind"] = ["A geração de vídeos longos está desativada."]
+            });
+        }
+
         var project = new VideoProject
         {
             Title = string.IsNullOrWhiteSpace(input.Title)
@@ -134,6 +146,17 @@ public static class ApiEndpoints
             OriginalQuestion = question,
             CharacterId = input.CharacterId,
             BurnSubtitles = input.BurnSubtitles,
+            Kind = kind,
+            AspectRatio = kind == ProjectKind.LongForm ? "16:9" : null,
+            TextModel = kind == ProjectKind.LongForm
+                ? longFormOptions.TextModel
+                : null,
+            MinSceneDurationSeconds = kind == ProjectKind.LongForm
+                ? longFormOptions.MinSceneDurationSeconds
+                : null,
+            MaxSceneDurationSeconds = kind == ProjectKind.LongForm
+                ? longFormOptions.MaxSceneDurationSeconds
+                : null,
             Status = ProjectStatus.Generating,
             ProgressPercent = 2
         };
@@ -168,6 +191,7 @@ public static class ApiEndpoints
             project.OriginalQuestion,
             project.CharacterId,
             project.CharacterName,
+            Kind = project.Kind.ToString(),
             Status = project.Status.ToString(),
             project.ProgressPercent,
             project.CreatedAt
@@ -186,6 +210,7 @@ public static class ApiEndpoints
                 x.Id,
                 x.Title,
                 x.OriginalQuestion,
+                Kind = x.Kind.ToString(),
                 Status = x.Status.ToString(),
                 x.ProgressPercent,
                 SceneCount = x.Scenes.Count,
@@ -220,6 +245,12 @@ public static class ApiEndpoints
             project.Id,
             project.Title,
             project.OriginalQuestion,
+            Kind = project.Kind.ToString(),
+            project.DesiredDurationSeconds,
+            project.TargetSceneCount,
+            project.MinSceneDurationSeconds,
+            project.MaxSceneDurationSeconds,
+            project.TextModel,
             Status = project.Status.ToString(),
             project.ProgressPercent,
             project.FinalVideoPath,
@@ -696,7 +727,8 @@ public static class ApiEndpoints
                 form["question"].ToString(),
                 form["title"].ToString(),
                 characterId,
-                ReadFormBoolean(form["burnSubtitles"]));
+                ReadFormBoolean(form["burnSubtitles"]),
+                form["kind"].ToString());
         }
 
         return await JsonSerializer.DeserializeAsync<CreateProjectRequest>(
@@ -766,6 +798,12 @@ public static class ApiEndpoints
         return firstLine.Length <= 80 ? firstLine : firstLine[..77].TrimEnd() + "…";
     }
 
+    private static ProjectKind ParseCreateProjectKind(string? value) =>
+        Enum.TryParse<ProjectKind>(value, ignoreCase: true, out var kind) &&
+        kind is ProjectKind.Standard or ProjectKind.LongForm
+            ? kind
+            : ProjectKind.Standard;
+
     private static StockMediaAttribution? ReadStockMediaAttribution(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -811,7 +849,8 @@ public static class ApiEndpoints
         string Question,
         string? Title,
         Guid? CharacterId,
-        bool BurnSubtitles);
+        bool BurnSubtitles,
+        string? Kind);
 
     private sealed record UpdateRenderOptionsRequest(bool BurnSubtitles);
 

@@ -17,8 +17,39 @@
           hx-post="/projects"
           hx-swap="none"
           hx-disabled-elt="button"
-          aria-label="Criar novo projeto">
+        aria-label="Criar novo projeto">
         @Html.AntiForgeryToken()
+        <fieldset class="video-format-picker">
+            <legend>Formato do vídeo</legend>
+            <label class="format-option">
+                <input type="radio"
+                       name="kind"
+                       value="Standard"
+                       checked />
+                <span class="format-option-content">
+                    <span class="format-option-heading">
+                        <strong>Vídeo rápido</strong>
+                        <small>PADRÃO</small>
+                    </span>
+                    <span>Explicação direta, com duração planejada e cenas ágeis de 3–6 segundos.</span>
+                </span>
+            </label>
+            @if (Model.LongFormEnabled)
+            {
+                <label class="format-option">
+                    <input type="radio"
+                           name="kind"
+                           value="LongForm" />
+                    <span class="format-option-content">
+                        <span class="format-option-heading">
+                            <strong>Vídeo longo</strong>
+                            <small>APROFUNDADO</small>
+                        </span>
+                        <span>O roteiro define a duração · @Model.LongFormModel · StockMedia + @Model.AiVideoLabel.</span>
+                    </span>
+                </label>
+            }
+        </fieldset>
         <label for="question">Sua pergunta</label>
         <textarea id="question"
                   name="question"
@@ -66,7 +97,7 @@
 
     <div class="trust-row">
         <span>✓ Editável antes do render</span>
-        <span>✓ Cenas de 5–12 segundos</span>
+        <span>✓ Formato rápido ou aprofundado</span>
         <span>✓ Pipeline assíncrono</span>
     </div>
 </section>

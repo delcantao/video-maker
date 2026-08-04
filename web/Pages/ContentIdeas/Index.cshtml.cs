@@ -69,7 +69,8 @@ public sealed class IndexModel(
                     Input.Priority,
                     Input.GenerateNow,
                     Input.IdempotencyKey,
-                    User.Identity?.Name ?? "administrador local"),
+                    User.Identity?.Name ?? "administrador local",
+                    Input.Kind),
                 cancellationToken);
             selectedId = result.QuestionId;
             OperationMessage = result.Message;
@@ -152,6 +153,7 @@ public sealed class IndexModel(
                 Edit.Idea,
                 Edit.CharacterId,
                 Edit.Priority,
+                Edit.Kind,
                 token),
             cancellationToken);
 
@@ -232,7 +234,8 @@ public sealed class IndexModel(
         {
             Idea = selected.RawInput,
             CharacterId = selected.CharacterId,
-            Priority = selected.Priority
+            Priority = selected.Priority,
+            Kind = selected.TargetKind
         };
         Duplicates = await ideas.GetDuplicatesAsync(
             selected.Id,
@@ -243,6 +246,7 @@ public sealed class IndexModel(
     {
         IdempotencyKey = Guid.NewGuid(),
         Priority = Options.DefaultPriority,
+        Kind = ProjectKind.YouTubeShort,
         CharacterId = Characters
             .FirstOrDefault(item => item.IsDefault)?.Id
     };
@@ -255,6 +259,7 @@ public sealed class IndexModel(
                 : question.Text,
             question.Status,
             question.Priority,
+            question.TargetKind,
             question.Category,
             question.CreatedAt);
 
@@ -278,6 +283,7 @@ public sealed class IndexModel(
             question.SuggestedDurationSeconds,
             question.Complexity,
             question.Priority,
+            question.TargetKind,
             question.CharacterId,
             question.Character?.Name ?? "Personagem padrão",
             question.Status,
@@ -328,6 +334,7 @@ public sealed class CreateIdeaInput
 
     public Guid? CharacterId { get; set; }
     public ContentPriority Priority { get; set; } = ContentPriority.Normal;
+    public ProjectKind Kind { get; set; } = ProjectKind.YouTubeShort;
     public bool GenerateNow { get; set; }
     public Guid IdempotencyKey { get; set; } = Guid.NewGuid();
 }
@@ -338,6 +345,7 @@ public sealed class EditIdeaInput
 
     public Guid? CharacterId { get; set; }
     public ContentPriority Priority { get; set; } = ContentPriority.Normal;
+    public ProjectKind Kind { get; set; } = ProjectKind.YouTubeShort;
 }
 
 public sealed record ContentIdeaListItem(
@@ -345,6 +353,7 @@ public sealed record ContentIdeaListItem(
     string Question,
     QuestionStatus Status,
     ContentPriority Priority,
+    ProjectKind Kind,
     string? Category,
     DateTimeOffset CreatedAt);
 
@@ -363,6 +372,7 @@ public sealed record ContentIdeaDetails(
     int? SuggestedDurationSeconds,
     string? Complexity,
     ContentPriority Priority,
+    ProjectKind Kind,
     Guid? CharacterId,
     string CharacterName,
     QuestionStatus Status,

@@ -10,9 +10,10 @@ educativos. O resultado é construído por cenas e pode incluir roteiro,
 narração, alinhamento, legenda, mídia visual, thumbnail, música, MP4 final e
 publicação no YouTube.
 
-Há dois formatos de projeto:
+Há três formatos de projeto:
 
-- vídeo padrão, normalmente 16:9;
+- vídeo curto padrão, em 16:9 e com duração configurada;
+- vídeo longo, em 16:9 e com duração derivada do roteiro;
 - YouTube Short, em 9:16, originado de comentário ou ideia manual.
 
 ## Visão de execução
@@ -59,6 +60,7 @@ pelos embeddings.
 O agregado principal é `VideoProject`:
 
 - possui um snapshot do personagem narrador;
+- identifica o formato como rápido, longo ou YouTube Short em `Kind`;
 - possui no máximo um `Script`;
 - contém `Scenes`, `ProjectJobs` e `VideoApiUsages`;
 - referencia os arquivos finais e os metadados de publicação;
@@ -83,7 +85,7 @@ O subsistema de ideias e Shorts usa:
 - `Embeddings` em pgvector;
 - `QuestionClusters` para agrupamento e ranking;
 - `GeneratedVideos`, `VideoGenerationJobs` e `Publications` para o fluxo
-  específico de Shorts.
+  automatizado de produção e publicação.
 
 Custos usam `VideoApiUsages` e `ApiPrices`.
 
@@ -109,12 +111,30 @@ flowchart TD
 Roteiro, cenas, áudio, visuais e thumbnails também podem ser enfileirados
 separadamente.
 
+Na primeira tentativa, `GenerateDraft` recria todas as etapas, que é o
+comportamento esperado para a ação explícita **Gerar tudo novamente**. Em uma
+nova tentativa do mesmo job, o pipeline funciona por checkpoints: preserva o
+roteiro e as cenas persistidos, mantém a thumbnail cujo arquivo ainda existe e
+gera somente os áudios, legendas ou visuais ausentes. A validação combina o
+registro no banco com a existência do arquivo no storage; assim, uma linha de
+asset órfã não impede sua recuperação. Cada nova cena é anexada uma única vez
+ao agregado pelo relacionamento do EF Core, evitando executar duas vezes a
+mesma etapa no mesmo processo.
+
 ### Roteiro
 
 O provider de texto recebe pergunta, idioma, duração, público, estilo,
 observações e prompt do personagem. A quantidade aproximada é calculada pela
 configuração `ScriptGeneration:WordsPerMinute`, atualmente 165 palavras por
-minuto, limitada entre 80 e 1.200 palavras.
+minuto, limitada entre 80 e 1.200 palavras nos formatos com duração definida.
+
+No formato `LongForm`, `TextModel` recebe o modelo configurado em
+`LongFormGeneration`, atualmente `gpt-5.6-sol`. O prompt não informa duração ou
+quantidade de palavras: pede cobertura completa sem repetição ou preenchimento.
+Depois da resposta, `LongFormProjectPlanner` estima a duração pela contagem de
+palavras e calcula uma quantidade de cenas compatível com os limites por cena.
+Assim, a aplicação não define um teto fixo; o tamanho útil retornado pelo
+provider determina o plano persistido.
 
 A resposta usa JSON estruturado e precisa:
 
@@ -138,6 +158,11 @@ O perfil padrão de vídeos normais usa 60 segundos, 12 cenas de 3–6 segundos 
 mudança visual clara entre cenas. Esses valores são copiados para o projeto na
 criação; projetos existentes conservam o planejamento original.
 
+O perfil longo deriva duração e quantidade do roteiro. O padrão usa cenas de
+8–12 segundos, prefere 10 segundos e cresce o número de cenas conforme o texto.
+O planejador escolhe um número que mantém a duração total matematicamente
+possível dentro desses limites.
+
 Para Shorts, a sugestão de duração do briefing é restringida à capacidade
 configurada antes de criar o projeto e novamente ao retomar projetos antigos.
 Na configuração atual, seis cenas de 5–9 segundos aceitam 30–54 segundos.
@@ -159,8 +184,8 @@ O provider é selecionado por configuração:
 | Capacidade | Implementações existentes | Padrão atual |
 | --- | --- | --- |
 | Texto | Fake, OpenAI Responses API | configurável |
-| Voz | Fake, ElevenLabs | configurável |
-| Vídeo | Fake, StockMedia, Google Veo 3.1, Vidu Q2 | StockMedia |
+| Voz | Fake, ElevenLabs, Google Cloud TTS | configurável |
+| Vídeo IA | desativado, Fake, Google Veo 3.1, Vidu Q2 | configurável em `AiVideoGeneration` |
 | Imagem de cena | Fake, StockMedia | StockMedia |
 | Título do vídeo e da thumbnail | resposta do roteiro | mesmo provider/modelo do roteiro |
 | Fundo de thumbnail | Fake, OpenAI Image API | OpenAI / `gpt-image-2` |
@@ -170,27 +195,51 @@ Stock media consulta Pexels por prioridade e Pixabay como fallback. Em modo
 real, o arquivo é baixado e validado; não há hotlink permanente. A origem fica
 em `source.json` e em `Assets.SourceMetadataJson`.
 
+No formato longo, o planejamento visual pede aproximadamente 75% de
+`stock_video`. IA, diagramas e títulos ficam reservados a ideias abstratas,
+processos invisíveis, períodos sem registro adequado ou outros trechos em que
+a mídia real não comunique o conteúdo com fidelidade. Essa distribuição é uma
+meta configurável, não a troca do provider padrão.
+
+Quando `AiVideoGeneration` está habilitado, o schema enviado ao provider de
+texto remove `ai_image` e admite no máximo
+`AiVideoGeneration:MaxVideosPerProject` cenas `ai_video`, atualmente duas. As
+demais fotografias e ilustrações usam `stock_video` pronto do Pexels/Pixabay.
+O pipeline reaplica esse teto depois da resposta estruturada, portanto não
+confia apenas no prompt. `diagram` e `title` permanecem estáticos. Com vídeo IA
+desabilitado, `ai_video` e `ai_image` são omitidos e as cenas fotográficas usam
+`stock_video`.
+
 Na regeneração, o asset atual da cena é excluído da seleção mesmo quando os
 resultados vierem do cache. A busca de vídeo considera até 30 candidatos,
 elimina os que ficariam abaixo do áudio além da tolerância do render e escolhe
 a duração válida mais próxima. Se o primeiro provider não tiver candidato
 compatível, o próximo provider é consultado antes do fallback para imagem.
 
-Com `StockMedia` ativo, cenas `ai_video` exigem vídeo real; `ai_image`,
-`diagram` e `title` usam imagens reais do banco. O nome histórico do tipo de
-cena não força o uso de um provider de IA.
+StockMedia e vídeo por IA têm configuração e roteamento independentes.
+`stock_video` busca vídeos reais no Pexels/Pixabay e não resolve
+`IVideoGenerationService`. `ai_video` primeiro solicita ao
+`IImageGenerationService` uma imagem-base coerente com o prompt da cena e,
+depois, envia essa imagem local como primeiro frame ao provider configurado em
+`AiVideoGeneration`.
 
-Veo e Vidu continuam implementados, mas não são o padrão. Vidu alterna entre
-text-to-video e image-to-video conforme a presença da primeira imagem. O áudio
-desses providers permanece desativado porque voz e música são compostas depois.
+O pedido image-to-video reutiliza o prompt visual e acrescenta restrições para
+preservar sujeito, ambiente e identidade do primeiro frame, criar movimento
+natural e evitar morphing, texto, logos ou elementos desconectados. O vídeo
+final preserva no manifesto a proveniência da imagem-base. Se vídeo IA estiver
+desativado ou sem credencial, `ai_video` falha com mensagem acionável em vez de
+ser mascarado por um stock video.
+
+Veo e Vidu continuam substituíveis pela mesma interface. O áudio desses
+providers permanece desativado porque voz e música são compostas depois.
 
 Em cenas `stock_video`, vídeos reais continuam sendo a primeira escolha. Se
 Pexels e Pixabay não tiverem um vídeo compatível e o fallback da busca retornar
 uma imagem, `IStockMediaImageAnimator` tenta transformá-la em vídeo com Vidu Q2
-image-to-video. A chamada só ocorre com a opção habilitada, chave configurada e
-narração de até dez segundos. Chave ausente, duração maior ou erro do Vidu
-mantém a imagem estática, que o FFmpeg continua movimentando suavemente.
-Imagens reais escolhidas para cenas `ai_image` passam pelo mesmo animador;
+image-to-video. A chamada só ocorre com a opção habilitada, chave configurada,
+narração de até dez segundos e orçamento disponível dentro do mesmo limite por
+projeto. Chave ausente, teto atingido, duração maior ou erro do Vidu mantém a
+imagem estática, que o FFmpeg continua movimentando suavemente.
 `diagram` e `title` permanecem estáticos para não comprometer sua legibilidade.
 
 O asset final animado registra provider, modelo e task ID do Vidu, enquanto
@@ -204,6 +253,14 @@ ElevenLabs usa a resposta com timestamps para produzir um arquivo por cena e
 `alignment.json`. `previous_text` e `next_text` só são enviados quando o modelo
 aceita; eles são omitidos para `eleven_v3`. `voice_settings.speed` é
 configurável entre 0.7 e 1.2 e usa 1.08 no perfil atual.
+
+Google Cloud TTS é uma implementação alternativa de
+`ITextToSpeechService`. O worker autentica por ADC com o escopo
+`cloud-platform`, envia SSML à rota síncrona `v1beta1`, solicita `LINEAR16` e
+persiste WAV. Marcas `SSML_MARK` fornecem alinhamento por palavra; famílias que
+não retornam essas marcas usam alinhamento proporcional calculado sobre a
+duração real do WAV. A configuração continua em `AiProviders:Speech`, portanto
+somente um provider de voz fica ativo por ambiente.
 
 ### Thumbnails
 
@@ -313,6 +370,27 @@ evitando custo de embedding e vídeos baseados em frases como “Será que é IA
 O ciclo automático de Shorts inicia desativado. Quando ativado, executa
 importação, análise, agrupamento, fila e avanço do pipeline. A publicação
 automática ainda depende de `AutoPublish`, conexão válida e escopo de upload.
+
+## Fila editorial automática
+
+A rota `/app/editorial-queue` recebe lotes com uma pergunta por linha. Cada
+pergunta preserva personagem, prioridade e um dos três formatos:
+`YouTubeShort`, `Standard` ou `LongForm`. O cadastro apenas persiste o item como
+`Analyzing`; normalização, embedding, criação do projeto, mídia, render e
+publicação permanecem no worker.
+
+Antes de aceitar um item, a aplicação faz comparação textual normalizada com
+todas as perguntas e projetos existentes. No worker, o embedding faz a segunda
+barreira semântica contra perguntas dos demais pipelines. Uma correspondência
+fica em `Duplicate` e nunca é reservada para produção.
+
+`GeneratedVideo.Source` separa a fila editorial dos fluxos de comentários e
+ideias manuais. `GeneratedVideo.Kind` conserva o formato escolhido até a criação
+do projeto. O scheduler reserva no máximo
+`EditorialQueue:MaxPublicationsPerDay` itens por dia e aplica o mesmo teto aos
+uploads automáticos, inclusive quando existe backlog de dias anteriores.
+Publicação requer `EditorialQueue:AutoPublish`, conexão válida com o YouTube e
+escopo de upload. A automação começa desativada.
 
 ## Rastreamento de custos
 

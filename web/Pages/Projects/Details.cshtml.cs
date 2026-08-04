@@ -133,6 +133,13 @@ public sealed class DetailsModel(
             project.Title,
             project.OriginalQuestion,
             project.CharacterName ?? "Personagem padrão",
+            project.Kind,
+            project.DesiredDurationSeconds,
+            project.TargetSceneCount,
+            project.MinSceneDurationSeconds,
+            project.MaxSceneDurationSeconds,
+            ResolveTextProviderLabel(project, providerDiagnostics),
+            ResolveVisualStrategyLabel(project, providerDiagnostics),
             project.Status,
             project.ProgressPercent,
             project.UpdatedAt,
@@ -164,6 +171,24 @@ public sealed class DetailsModel(
             canRender,
             renderBlockReason);
     }
+
+    private static string ResolveTextProviderLabel(
+        VideoProject project,
+        ProviderDiagnostics providers) =>
+        project.Script is null ||
+        string.IsNullOrWhiteSpace(project.Script.Provider)
+            ? project.Kind == ProjectKind.LongForm &&
+              !string.IsNullOrWhiteSpace(project.TextModel)
+                ? $"OpenAI / {project.TextModel}"
+                : providers.Text
+            : $"{project.Script.Provider} / {project.Script.Model}";
+
+    private static string ResolveVisualStrategyLabel(
+        VideoProject project,
+        ProviderDiagnostics providers) =>
+        project.Kind == ProjectKind.LongForm
+            ? $"StockMedia prioritário · {providers.Video}"
+            : providers.Video;
 
     private static StockMediaAsset? ReadSourceMetadata(string? json)
     {

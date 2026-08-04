@@ -5,7 +5,6 @@ public sealed class AiProviderOptions
     public const string SectionName = "AiProviders";
     public TextProviderOptions Text { get; set; } = new();
     public SpeechProviderOptions Speech { get; set; } = new();
-    public VideoProviderOptions Video { get; set; } = new();
     public ImageProviderOptions Image { get; set; } = new();
     public FakeProviderOptions Fake { get; set; } = new();
 }
@@ -32,22 +31,6 @@ public sealed class SpeechProviderOptions
     public double Speed { get; set; } = 1.08;
 }
 
-public sealed class VideoProviderOptions
-{
-    public string Provider { get; set; } = "Fake";
-    public string Model { get; set; } = "veo-3.1-generate-001";
-    public string ApiKey { get; set; } = "";
-    public string ImageToVideoModel { get; set; } = "viduq2-turbo";
-    public string GoogleProjectId { get; set; } = "";
-    public string Location { get; set; } = "us-central1";
-    public string AspectRatio { get; set; } = "16:9";
-    public string Resolution { get; set; } = "1080p";
-    public bool GenerateAudio { get; set; }
-    public int PollIntervalSeconds { get; set; } = 10;
-    public int TimeoutMinutes { get; set; } = 15;
-    public long MaxDownloadBytes { get; set; } = 262_144_000;
-}
-
 public sealed class ImageProviderOptions
 {
     public string Provider { get; set; } = "Fake";
@@ -64,10 +47,17 @@ public sealed record ProviderDiagnostics(
     string Video,
     string Image)
 {
-    public static ProviderDiagnostics From(AiProviderOptions options) => new(
+    public static ProviderDiagnostics From(
+        AiProviderOptions options,
+        AiVideoGenerationOptions aiVideo) => new(
         Describe(options.Text.Provider, options.Text.Model, "fake-text"),
         Describe(options.Speech.Provider, options.Speech.Model, "fake-speech"),
-        DescribeVisual(options.Video.Provider, options.Video.Model, "fake-video"),
+        aiVideo.Enabled
+            ? Describe(
+                aiVideo.Provider,
+                aiVideo.SelectedImageToVideoModel,
+                "fake-video")
+            : "Vídeo IA desativado",
         DescribeVisual(options.Image.Provider, "", "fake-image"));
 
     private static string Describe(string provider, string realModel, string fakeModel) =>

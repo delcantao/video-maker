@@ -19,6 +19,7 @@ public sealed class IndexModel(VideoMakerDbContext db) : PageModel
                 x.Id,
                 x.Title,
                 x.OriginalQuestion,
+                x.Kind,
                 x.Status,
                 x.ProgressPercent,
                 x.CreatedAt,

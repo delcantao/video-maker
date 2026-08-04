@@ -257,6 +257,50 @@ public sealed class ApiCostTrackingTests
     }
 
     [Fact]
+    public async Task GoogleTtsUsesBillableCharacterPrice()
+    {
+        await using var db = CreateDbContext();
+        var project = new VideoProject
+        {
+            Title = "Teste",
+            OriginalQuestion = "Quanto custa?"
+        };
+        db.Projects.Add(project);
+        db.ApiPrices.Add(new ApiPrice
+        {
+            Provider = ApiProviders.GoogleTts,
+            Model = "Neural2",
+            Operation = ApiOperations.TextToSpeech,
+            Unit = "character",
+            UnitPrice = .000016m,
+            Currency = "USD",
+            EffectiveFrom = DateTimeOffset.UtcNow.AddDays(-1)
+        });
+        await db.SaveChangesAsync();
+        var tracker = CreateTracker(db);
+        var usageId = await tracker.StartAsync(
+            new ApiUsageStart(
+                project.Id,
+                null,
+                ApiProviders.GoogleTts,
+                ApiOperations.TextToSpeech,
+                "Neural2"),
+            CancellationToken.None);
+
+        await tracker.CompleteAsync(
+            usageId,
+            new ApiUsageCompletion
+            {
+                CreditsUsed = 1_000
+            },
+            CancellationToken.None);
+
+        var usage = await db.VideoApiUsages.SingleAsync();
+        Assert.Equal(.016m, usage.EstimatedCost);
+        Assert.Equal(ApiCostStatus.Estimated, usage.CostStatus);
+    }
+
+    [Fact]
     public async Task SummaryIncludesFailuresRegenerationsAndUnknownPrices()
     {
         await using var db = CreateDbContext();
@@ -347,6 +391,7 @@ public sealed class ApiCostTrackingTests
         [
             new OpenAiCostCalculator(),
             new ElevenLabsCostCalculator(),
+            new GoogleTtsCostCalculator(),
             new ViduCostCalculator(),
             new GoogleVeoCostCalculator()
         ];

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using VideoMaker.Domain;
 using VideoMaker.Infrastructure;
 using VideoMaker.Infrastructure.Data;
@@ -7,11 +8,19 @@ using VideoMaker.Infrastructure.DB;
 
 namespace VideoMaker.Web.Pages.App;
 
-public sealed class IndexModel(VideoMakerDbContext db) : PageModel
+public sealed class IndexModel(
+    VideoMakerDbContext db,
+    IOptions<LongFormGenerationOptions> longFormOptions,
+    IOptions<AiVideoGenerationOptions> aiVideoOptions) : PageModel
 {
     public IReadOnlyList<ProjectListItem> RecentProjects { get; private set; } = [];
     public IReadOnlyList<Character> ActiveCharacters { get; private set; } = [];
     public Guid? SelectedCharacterId { get; private set; }
+    public bool LongFormEnabled => longFormOptions.Value.Enabled;
+    public string LongFormModel => longFormOptions.Value.TextModel;
+    public string AiVideoLabel => aiVideoOptions.Value.Enabled
+        ? aiVideoOptions.Value.Provider
+        : "vídeo IA requer configuração";
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
@@ -33,6 +42,7 @@ public sealed class IndexModel(VideoMakerDbContext db) : PageModel
                 x.Id,
                 x.Title,
                 x.OriginalQuestion,
+                x.Kind,
                 x.Status,
                 x.ProgressPercent,
                 x.CreatedAt,

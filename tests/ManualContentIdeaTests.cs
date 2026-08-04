@@ -365,6 +365,117 @@ public sealed class ManualContentIdeaTests
         Assert.Equal(QuestionClusterStatus.Ready, question.Cluster!.Status);
     }
 
+    [Fact]
+    public async Task DefersEditorialAnalysisAndPreservesRequestedFormat()
+    {
+        await using var db = CreateDb();
+        var normalizer = new StubNormalizer(raw => Brief(
+            "Como funcionam os cabos submarinos?",
+            raw));
+        var service = CreateService(db, normalizer: normalizer);
+
+        var result = await service.CreateAsync(
+            Request(
+                "Como funcionam os cabos submarinos?",
+                kind: ProjectKind.LongForm,
+                source: ContentSource.EditorialQueue,
+                rejectDuplicates: true,
+                deferAnalysis: true),
+            default);
+
+        var question = await db.Questions.SingleAsync();
+        Assert.NotEqual(Guid.Empty, result.QuestionId);
+        Assert.Equal(QuestionStatus.Analyzing, question.Status);
+        Assert.Equal(ContentSource.EditorialQueue, question.Source);
+        Assert.Equal(ProjectKind.LongForm, question.TargetKind);
+        Assert.Equal(0, normalizer.Calls);
+        Assert.Null(question.Embedding);
+    }
+
+    [Fact]
+    public async Task RejectsEditorialQuestionAlreadyKnownByAnotherPipeline()
+    {
+        await using var db = CreateDb();
+        await AddExistingQuestionAsync(
+            db,
+            ContentSource.YouTubeComment,
+            QuestionStatus.Answered);
+        var normalizer = new StubNormalizer(raw => Brief(raw, raw));
+        var service = CreateService(db, normalizer: normalizer);
+
+        var result = await service.CreateAsync(
+            Request(
+                "Por que não sentimos a Terra girando?",
+                source: ContentSource.EditorialQueue,
+                rejectDuplicates: true,
+                deferAnalysis: true),
+            default);
+
+        Assert.Equal(Guid.Empty, result.QuestionId);
+        Assert.Equal(QuestionStatus.Duplicate, result.Status);
+        Assert.Equal(1, await db.Questions.CountAsync());
+        Assert.Equal(0, normalizer.Calls);
+    }
+
+    [Fact]
+    public async Task PendingEditorialAnalysisBlocksSemanticDuplicate()
+    {
+        await using var db = CreateDb();
+        await AddExistingQuestionAsync(
+            db,
+            ContentSource.Manual,
+            QuestionStatus.Answered);
+        var service = CreateService(
+            db,
+            normalizer: new StubNormalizer(raw => Brief(
+                "O que explica nossa percepção do movimento terrestre?",
+                raw)));
+        var created = await service.CreateAsync(
+            Request(
+                "Movimento planetário observado por passageiros",
+                source: ContentSource.EditorialQueue,
+                rejectDuplicates: true,
+                deferAnalysis: true),
+            default);
+
+        Assert.Equal(
+            1,
+            await service.AnalyzePendingEditorialQuestionsAsync(10, default));
+
+        var question = await db.Questions
+            .Include(item => item.Cluster)
+            .SingleAsync(item => item.Id == created.QuestionId);
+        Assert.Equal(QuestionStatus.Duplicate, question.Status);
+        Assert.NotNull(question.DuplicateOfQuestionId);
+        Assert.Equal(QuestionClusterStatus.Review, question.Cluster!.Status);
+    }
+
+    [Fact]
+    public async Task RejectsEditorialQuestionSimilarToDirectProject()
+    {
+        await using var db = CreateDb();
+        db.Projects.Add(new VideoProject
+        {
+            Title = "Cabos submarinos",
+            OriginalQuestion =
+                "Como a internet atravessa o oceano por cabos submarinos?"
+        });
+        await db.SaveChangesAsync();
+        var service = CreateService(db);
+
+        var result = await service.CreateAsync(
+            Request(
+                "Por cabos submarinos como a internet atravessa o oceano?",
+                source: ContentSource.EditorialQueue,
+                rejectDuplicates: true,
+                deferAnalysis: true),
+            default);
+
+        Assert.Equal(Guid.Empty, result.QuestionId);
+        Assert.Contains("projeto", result.Message);
+        Assert.Empty(db.Questions);
+    }
+
     private static ManualContentIdeaService CreateService(
         VideoMakerDbContext db,
         IContentIdeaNormalizationProvider? normalizer = null,
@@ -392,14 +503,22 @@ public sealed class ManualContentIdeaTests
         Guid? characterId = null,
         ContentPriority priority = ContentPriority.Normal,
         bool generateNow = false,
-        Guid? idempotencyKey = null) =>
+        Guid? idempotencyKey = null,
+        ProjectKind kind = ProjectKind.YouTubeShort,
+        ContentSource source = ContentSource.Manual,
+        bool rejectDuplicates = false,
+        bool deferAnalysis = false) =>
         new(
             idea,
             characterId,
             priority,
             generateNow,
             idempotencyKey ?? Guid.NewGuid(),
-            "admin@test");
+            "admin@test",
+            kind,
+            source,
+            rejectDuplicates,
+            deferAnalysis);
 
     private static ContentIdeaNormalizationResult Brief(
         string normalizedQuestion,
@@ -596,6 +715,10 @@ public sealed class ManualContentIdeaTests
             Task.FromResult(0);
 
         public Task<int> QueueTopQuestionsAsync(
+            CancellationToken cancellationToken) =>
+            Task.FromResult(0);
+
+        public Task<int> QueueEditorialQuestionsAsync(
             CancellationToken cancellationToken) =>
             Task.FromResult(0);
 

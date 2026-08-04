@@ -126,6 +126,23 @@ public sealed class ElevenLabsCostCalculator : IApiCostCalculator
     }
 }
 
+public sealed class GoogleTtsCostCalculator : IApiCostCalculator
+{
+    public string Provider => ApiProviders.GoogleTts;
+
+    public ApiCostCalculation Calculate(VideoApiUsage usage, ApiPrice price)
+    {
+        if (!usage.CreditsUsed.HasValue || !price.UnitPrice.HasValue)
+        {
+            return ApiCostCalculation.Unknown;
+        }
+
+        var cost = Math.Max(0, usage.CreditsUsed.Value) *
+                   price.UnitPrice.Value;
+        return new ApiCostCalculation(cost, cost, cost);
+    }
+}
+
 public sealed class ViduCostCalculator : IApiCostCalculator
 {
     public string Provider => ApiProviders.Vidu;

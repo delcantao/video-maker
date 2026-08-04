@@ -38,12 +38,13 @@ public sealed partial class ManualContentIdeaService(
                 "A entrada manual de ideias está desativada.");
         }
 
+        ValidateRequest(request);
         var rawInput = ValidateIdea(request.Idea);
         var existing = await db.Questions
             .AsNoTracking()
             .SingleOrDefaultAsync(
                 item =>
-                    item.Source == ContentSource.Manual &&
+                    item.Source == request.Source &&
                     item.IdempotencyKey == request.IdempotencyKey,
                 cancellationToken);
         if (existing is not null)
@@ -56,12 +57,29 @@ public sealed partial class ManualContentIdeaService(
                 "Esta ideia já foi recebida.");
         }
 
+        if (request.RejectDuplicates)
+        {
+            var duplicate = await FindDirectDuplicateAsync(
+                rawInput,
+                cancellationToken);
+            if (duplicate is not null)
+            {
+                return new ManualContentIdeaResult(
+                    Guid.Empty,
+                    QuestionStatus.Duplicate,
+                    true,
+                    false,
+                    duplicate);
+            }
+        }
+
         var character = await characters.ResolveAsync(
             request.CharacterId,
             cancellationToken);
         var question = new Question
         {
-            Source = ContentSource.Manual,
+            Source = request.Source,
+            TargetKind = request.Kind,
             RawInput = rawInput,
             Text = rawInput,
             NormalizedText = Normalize(rawInput),
@@ -86,7 +104,7 @@ public sealed partial class ManualContentIdeaService(
                 .AsNoTracking()
                 .SingleOrDefaultAsync(
                     item =>
-                        item.Source == ContentSource.Manual &&
+                        item.Source == request.Source &&
                         item.IdempotencyKey == request.IdempotencyKey,
                     cancellationToken);
             if (existing is null)
@@ -107,10 +125,37 @@ public sealed partial class ManualContentIdeaService(
             question.Id,
             question.CreatedBy,
             question.RawInput);
+        if (request.DeferAnalysis)
+        {
+            return Result(
+                question,
+                message:
+                    "Pergunta cadastrada e aguardando análise de similaridade.");
+        }
+
         var result = await AnalyzeAsync(
             question,
             alternative: false,
             cancellationToken);
+        if (request.RejectDuplicates && result.HasDuplicates)
+        {
+            var duplicate = await db.Questions
+                .AsNoTracking()
+                .Where(item => item.Id == question.DuplicateOfQuestionId)
+                .Select(item => item.Text)
+                .SingleOrDefaultAsync(cancellationToken);
+            await RemoveRejectedDuplicateAsync(
+                question,
+                cancellationToken);
+            return new ManualContentIdeaResult(
+                Guid.Empty,
+                QuestionStatus.Duplicate,
+                true,
+                false,
+                "Pergunta não adicionada porque é semelhante a: " +
+                $"“{duplicate ?? "conteúdo já existente"}”.");
+        }
+
         if (result.Status == QuestionStatus.Failed ||
             !request.GenerateNow ||
             result.HasDuplicates)
@@ -129,6 +174,7 @@ public sealed partial class ManualContentIdeaService(
         string idea,
         Guid? characterId,
         ContentPriority priority,
+        ProjectKind kind,
         CancellationToken cancellationToken)
     {
         var question = await FindEditableAsync(questionId, cancellationToken);
@@ -140,6 +186,7 @@ public sealed partial class ManualContentIdeaService(
         question.NormalizedText = Normalize(question.RawInput);
         question.CharacterId = character.Id;
         question.Priority = priority;
+        question.TargetKind = kind;
         question.HasDifferentApproach = false;
         question.Status = QuestionStatus.Analyzing;
         question.ProcessingError = null;
@@ -173,6 +220,59 @@ public sealed partial class ManualContentIdeaService(
             question,
             alternative: false,
             cancellationToken);
+    }
+
+    public async Task<int> AnalyzePendingEditorialQuestionsAsync(
+        int maximumCount,
+        CancellationToken cancellationToken)
+    {
+        if (maximumCount <= 0)
+        {
+            return 0;
+        }
+
+        var questionIds = await db.Questions
+            .AsNoTracking()
+            .Where(item =>
+                item.Source == ContentSource.EditorialQueue &&
+                item.Status == QuestionStatus.Analyzing)
+            .OrderByDescending(item =>
+                item.Priority == ContentPriority.Mandatory)
+            .ThenByDescending(item =>
+                item.Priority == ContentPriority.High)
+            .ThenBy(item => item.CreatedAt)
+            .Select(item => item.Id)
+            .Take(maximumCount)
+            .ToListAsync(cancellationToken);
+        var processed = 0;
+        foreach (var questionId in questionIds)
+        {
+            var question = await FindEditableAsync(
+                questionId,
+                cancellationToken);
+            var result = await AnalyzeAsync(
+                question,
+                alternative: false,
+                cancellationToken);
+            if (result.HasDuplicates)
+            {
+                question.Status = QuestionStatus.Duplicate;
+                question.ProcessingError =
+                    "Bloqueada porque já existe uma pergunta semanticamente semelhante.";
+                if (question.Cluster is not null)
+                {
+                    question.Cluster.Status =
+                        QuestionClusterStatus.Review;
+                }
+
+                question.UpdatedAt = DateTimeOffset.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            processed++;
+        }
+
+        return processed;
     }
 
     public async Task<ManualContentIdeaResult> ApproveAsync(
@@ -681,9 +781,107 @@ public sealed partial class ManualContentIdeaService(
             .SingleOrDefaultAsync(
                 item =>
                     item.Id == questionId &&
-                    item.Source == ContentSource.Manual,
+                    (item.Source == ContentSource.Manual ||
+                     item.Source == ContentSource.EditorialQueue),
                 cancellationToken)
-        ?? throw new KeyNotFoundException("Ideia manual não encontrada.");
+        ?? throw new KeyNotFoundException("Ideia cadastrada não encontrada.");
+
+    private async Task<string?> FindDirectDuplicateAsync(
+        string rawInput,
+        CancellationToken cancellationToken)
+    {
+        var normalized = Normalize(rawInput);
+        var existingQuestions = await db.Questions
+            .AsNoTracking()
+            .Where(item =>
+                item.Status != QuestionStatus.Rejected &&
+                item.Status != QuestionStatus.Failed)
+            .Select(item => new
+            {
+                item.Text,
+                item.RawInput,
+                item.NormalizedText
+            })
+            .ToListAsync(cancellationToken);
+        var existingQuestion = existingQuestions
+            .Select(item => new
+            {
+                Text = string.IsNullOrWhiteSpace(item.Text)
+                    ? item.RawInput
+                    : item.Text,
+                Similarity = TokenSetSimilarity(
+                    normalized,
+                    string.IsNullOrWhiteSpace(item.NormalizedText)
+                        ? Normalize(item.RawInput)
+                        : item.NormalizedText)
+            })
+            .Where(item =>
+                item.Similarity >= _options.DuplicateSimilarityThreshold)
+            .OrderByDescending(item => item.Similarity)
+            .FirstOrDefault();
+        if (existingQuestion is not null)
+        {
+            return existingQuestion.Similarity >= 0.999
+                ? "Pergunta não adicionada porque já existe: " +
+                  $"“{existingQuestion.Text}”."
+                : "Pergunta não adicionada porque é semelhante a: " +
+                  $"“{existingQuestion.Text}”.";
+        }
+
+        var projects = await db.Projects
+            .AsNoTracking()
+            .Where(item => item.OriginalQuestion != "")
+            .Select(item => new
+            {
+                item.OriginalQuestion,
+                item.Title
+            })
+            .ToListAsync(cancellationToken);
+        var similarProject = projects
+            .Select(item => new
+            {
+                item.OriginalQuestion,
+                item.Title,
+                Similarity = TokenSetSimilarity(
+                    normalized,
+                    Normalize(item.OriginalQuestion))
+            })
+            .Where(item =>
+                item.Similarity >= _options.DuplicateSimilarityThreshold)
+            .OrderByDescending(item => item.Similarity)
+            .FirstOrDefault();
+        return similarProject is null
+            ? null
+            : "Pergunta não adicionada porque é semelhante ao projeto " +
+              $"“{similarProject.Title}”: “{similarProject.OriginalQuestion}”.";
+    }
+
+    private async Task RemoveRejectedDuplicateAsync(
+        Question question,
+        CancellationToken cancellationToken)
+    {
+        var clusterId = question.ClusterId;
+        db.Questions.Remove(question);
+        await db.SaveChangesAsync(cancellationToken);
+        if (!clusterId.HasValue)
+        {
+            return;
+        }
+
+        var orphan = await db.QuestionClusters
+            .Include(item => item.Questions)
+            .Include(item => item.GeneratedVideos)
+            .SingleOrDefaultAsync(
+                item => item.Id == clusterId.Value,
+                cancellationToken);
+        if (orphan is not null &&
+            orphan.Questions.Count == 0 &&
+            orphan.GeneratedVideos.Count == 0)
+        {
+            db.QuestionClusters.Remove(orphan);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+    }
 
     private async Task<Question> FindEditableAsync(
         Guid questionId,
@@ -755,6 +953,43 @@ public sealed partial class ManualContentIdeaService(
         return magnitudeA <= 0 || magnitudeB <= 0
             ? 0
             : dot / Math.Sqrt(magnitudeA * magnitudeB);
+    }
+
+    private static double TokenSetSimilarity(string left, string right)
+    {
+        var leftTokens = left
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.Ordinal);
+        var rightTokens = right
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.Ordinal);
+        if (leftTokens.Count == 0 || rightTokens.Count == 0)
+        {
+            return 0;
+        }
+
+        var intersection = leftTokens.Count(rightTokens.Contains);
+        return 2d * intersection /
+               (leftTokens.Count + rightTokens.Count);
+    }
+
+    private static void ValidateRequest(
+        CreateManualContentIdeaRequest request)
+    {
+        if (request.Source is not ContentSource.Manual and
+            not ContentSource.EditorialQueue)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                "A entrada cadastrada deve ser manual ou da fila editorial.");
+        }
+
+        if (!Enum.IsDefined(request.Kind))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                "O formato de vídeo informado é inválido.");
+        }
     }
 
     private static string Normalize(string value)

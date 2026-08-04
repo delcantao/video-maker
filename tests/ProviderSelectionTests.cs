@@ -15,7 +15,8 @@ public sealed class ProviderSelectionTests
         {
             ["AiProviders:Text:Provider"] = "Fake",
             ["AiProviders:Speech:Provider"] = "Fake",
-            ["AiProviders:Video:Provider"] = "Fake",
+            ["AiVideoGeneration:Enabled"] = "true",
+            ["AiVideoGeneration:Provider"] = "Fake",
             ["AiProviders:Image:Provider"] = "Fake"
         });
 
@@ -39,7 +40,8 @@ public sealed class ProviderSelectionTests
             ["AiProviders:Text:Model"] = "gpt-5.6",
             ["AiProviders:Text:ApiKey"] = "test-only",
             ["AiProviders:Speech:Provider"] = "Fake",
-            ["AiProviders:Video:Provider"] = "Fake",
+            ["AiVideoGeneration:Enabled"] = "true",
+            ["AiVideoGeneration:Provider"] = "Fake",
             ["AiProviders:Image:Provider"] = "Fake"
         });
 
@@ -64,10 +66,11 @@ public sealed class ProviderSelectionTests
             ["AiProviders:Speech:Model"] = "eleven_v3",
             ["AiProviders:Speech:ApiKey"] = "test-only",
             ["AiProviders:Speech:VoiceId"] = "test-only",
-            ["AiProviders:Video:Provider"] = "GoogleVeo",
-            ["AiProviders:Video:Model"] = "veo-3.1-generate-001",
-            ["AiProviders:Video:GoogleProjectId"] = "test-only",
-            ["AiProviders:Video:Location"] = "us-central1",
+            ["AiVideoGeneration:Enabled"] = "true",
+            ["AiVideoGeneration:Provider"] = "GoogleVeo",
+            ["AiVideoGeneration:Model"] = "veo-3.1-generate-001",
+            ["AiVideoGeneration:GoogleProjectId"] = "test-only",
+            ["AiVideoGeneration:Location"] = "us-central1",
             ["AiProviders:Image:Provider"] = "Fake"
         });
 
@@ -83,18 +86,56 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
+    public void RegistersGoogleTtsWithoutRequiringElevenLabsKey()
+    {
+        using var services = BuildServices(new Dictionary<string, string?>
+        {
+            ["AiProviders:Text:Provider"] = "Fake",
+            ["AiProviders:Speech:Provider"] = "GoogleTTS",
+            ["AiProviders:Speech:Model"] = "Neural2",
+            ["AiProviders:Speech:VoiceId"] = "pt-BR-Neural2-A",
+            ["AiProviders:Speech:LanguageCode"] = "pt-BR",
+            ["AiVideoGeneration:Enabled"] = "false",
+            ["AiProviders:Image:Provider"] = "Fake"
+        });
+
+        using var scope = services.CreateScope();
+        Assert.IsType<GoogleTextToSpeechService>(
+            scope.ServiceProvider.GetRequiredService<ITextToSpeechService>());
+    }
+
+    [Fact]
     public void RegistersStockMediaAsVisualProviderWithoutRemovingAiProviders()
     {
         using var services = BuildServices(new Dictionary<string, string?>
         {
             ["AiProviders:Text:Provider"] = "Fake",
             ["AiProviders:Speech:Provider"] = "Fake",
-            ["AiProviders:Video:Provider"] = "StockMedia",
-            ["AiProviders:Image:Provider"] = "StockMedia"
+            ["AiProviders:Image:Provider"] = "StockMedia",
+            ["AiVideoGeneration:Enabled"] = "true",
+            ["AiVideoGeneration:Provider"] = "Fake"
         });
 
         using var scope = services.CreateScope();
-        Assert.IsType<StockMediaVideoGenerationService>(
+        Assert.IsType<FakeVideoGenerationService>(
+            scope.ServiceProvider.GetRequiredService<IVideoGenerationService>());
+        Assert.IsType<StockMediaImageGenerationService>(
+            scope.ServiceProvider.GetRequiredService<IImageGenerationService>());
+    }
+
+    [Fact]
+    public void DisabledAiVideoDoesNotFallBackToStockMedia()
+    {
+        using var services = BuildServices(new Dictionary<string, string?>
+        {
+            ["AiProviders:Text:Provider"] = "Fake",
+            ["AiProviders:Speech:Provider"] = "Fake",
+            ["AiProviders:Image:Provider"] = "StockMedia",
+            ["AiVideoGeneration:Enabled"] = "false"
+        });
+
+        using var scope = services.CreateScope();
+        Assert.IsType<DisabledAiVideoGenerationService>(
             scope.ServiceProvider.GetRequiredService<IVideoGenerationService>());
         Assert.IsType<StockMediaImageGenerationService>(
             scope.ServiceProvider.GetRequiredService<IImageGenerationService>());
@@ -107,10 +148,11 @@ public sealed class ProviderSelectionTests
         {
             ["AiProviders:Text:Provider"] = "Fake",
             ["AiProviders:Speech:Provider"] = "Fake",
-            ["AiProviders:Video:Provider"] = "ViduQ2",
-            ["AiProviders:Video:Model"] = "viduq2",
-            ["AiProviders:Video:ImageToVideoModel"] = "viduq2-turbo",
-            ["AiProviders:Video:ApiKey"] = "test-only",
+            ["AiVideoGeneration:Enabled"] = "true",
+            ["AiVideoGeneration:Provider"] = "ViduQ2",
+            ["AiVideoGeneration:Model"] = "viduq2",
+            ["AiVideoGeneration:ImageToVideoModel"] = "viduq2-turbo",
+            ["AiVideoGeneration:ApiKey"] = "test-only",
             ["AiProviders:Image:Provider"] = "Fake"
         });
 
@@ -142,22 +184,37 @@ public sealed class ProviderSelectionTests
     [Fact]
     public void RejectsMissingViduKeyOnlyWhenViduIsActive()
     {
-        var options = new AiProviderOptions
+        var options = new AiVideoGenerationOptions
         {
-            Video = new VideoProviderOptions
-            {
-                Provider = "ViduQ2",
-                Model = "viduq2",
-                ImageToVideoModel = "viduq2-turbo",
-                ApiKey = ""
-            }
+            Enabled = true,
+            Provider = "ViduQ2",
+            Model = "viduq2",
+            ImageToVideoModel = "viduq2-turbo",
+            ApiKey = ""
         };
 
         var error = Assert.Throws<InvalidOperationException>(
-            () => ServiceRegistration.ValidateActiveProviders(options));
+            () => ServiceRegistration.ValidateAiVideoGeneration(options));
 
         Assert.Equal(
             "A chave da API do Vidu não foi configurada.",
+            error.Message);
+    }
+
+    [Fact]
+    public void RejectsNegativeAiVideoProjectLimit()
+    {
+        var options = new AiVideoGenerationOptions
+        {
+            Enabled = false,
+            MaxVideosPerProject = -1
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => ServiceRegistration.ValidateAiVideoGeneration(options));
+
+        Assert.Equal(
+            "AiVideoGeneration:MaxVideosPerProject não pode ser negativo.",
             error.Message);
     }
 
@@ -172,18 +229,16 @@ public sealed class ProviderSelectionTests
                 Provider = "ViduQ2"
             }
         };
-        var aiProviders = new AiProviderOptions
+        var aiVideo = new AiVideoGenerationOptions
         {
-            Video = new VideoProviderOptions
-            {
-                Provider = "StockMedia",
-                ApiKey = ""
-            }
+            Enabled = false,
+            Provider = "ViduQ2",
+            ApiKey = ""
         };
 
         ServiceRegistration.ValidateStockMediaImageFallbackAnimation(
             stockMedia,
-            aiProviders);
+            aiVideo);
     }
 
     [Fact]
@@ -201,7 +256,7 @@ public sealed class ProviderSelectionTests
         var error = Assert.Throws<InvalidOperationException>(() =>
             ServiceRegistration.ValidateStockMediaImageFallbackAnimation(
                 stockMedia,
-                new AiProviderOptions()));
+                new AiVideoGenerationOptions()));
 
         Assert.Contains(
             "ImageFallbackAnimation:Provider deve ser ViduQ2",
@@ -242,6 +297,37 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
+    public void LongFormDefaultsUseSolAndLongerScenes()
+    {
+        var options = new LongFormGenerationOptions();
+
+        ServiceRegistration.ValidateLongFormGeneration(options);
+
+        Assert.Equal("gpt-5.6-sol", options.TextModel);
+        Assert.Equal(15, options.RequestTimeoutMinutes);
+        Assert.Equal(8, options.MinSceneDurationSeconds);
+        Assert.Equal(10, options.PreferredSceneDurationSeconds);
+        Assert.Equal(12, options.MaxSceneDurationSeconds);
+        Assert.Equal(75, options.StockMediaTargetPercent);
+    }
+
+    [Fact]
+    public void RejectsInvalidLongFormSceneProfile()
+    {
+        var options = new LongFormGenerationOptions
+        {
+            MinSceneDurationSeconds = 12,
+            PreferredSceneDurationSeconds = 10,
+            MaxSceneDurationSeconds = 8
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => ServiceRegistration.ValidateLongFormGeneration(options));
+
+        Assert.Contains("MinSceneDurationSeconds", error.Message);
+    }
+
+    [Fact]
     public void RejectsSpeechSpeedOutsideElevenLabsRange()
     {
         var options = new AiProviderOptions
@@ -260,6 +346,26 @@ public sealed class ProviderSelectionTests
             () => ServiceRegistration.ValidateActiveProviders(options));
 
         Assert.Contains("Speed deve ficar entre 0.7 e 1.2", error.Message);
+    }
+
+    [Fact]
+    public void RejectsGoogleTtsLanguageWithoutRegion()
+    {
+        var options = new AiProviderOptions
+        {
+            Speech = new SpeechProviderOptions
+            {
+                Provider = "GoogleTTS",
+                VoiceId = "pt-BR-Neural2-A",
+                Model = "Neural2",
+                LanguageCode = "pt"
+            }
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => ServiceRegistration.ValidateActiveProviders(options));
+
+        Assert.Contains("locale BCP-47", error.Message);
     }
 
     private static ServiceProvider BuildServices(

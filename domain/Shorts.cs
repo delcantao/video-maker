@@ -31,6 +31,7 @@ public sealed class Question
     public Guid? CharacterId { get; set; }
     public Guid? IdempotencyKey { get; set; }
     public ContentSource Source { get; set; } = ContentSource.YouTubeComment;
+    public ProjectKind TargetKind { get; set; } = ProjectKind.YouTubeShort;
     public ContentPriority Priority { get; set; } = ContentPriority.Normal;
     public string RawInput { get; set; } = "";
     public string Text { get; set; } = "";
@@ -108,6 +109,8 @@ public sealed class GeneratedVideo
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid QuestionClusterId { get; set; }
     public Guid? ProjectId { get; set; }
+    public ContentSource Source { get; set; } = ContentSource.YouTubeComment;
+    public ProjectKind Kind { get; set; } = ProjectKind.YouTubeShort;
     public GeneratedVideoStatus Status { get; set; } =
         GeneratedVideoStatus.Queued;
     public string TextModel { get; set; } = "";
@@ -218,7 +221,8 @@ public enum PublicationStatus
 public enum ContentSource
 {
     YouTubeComment,
-    Manual
+    Manual,
+    EditorialQueue
 }
 
 public enum ContentPriority
@@ -281,7 +285,11 @@ public sealed record CreateManualContentIdeaRequest(
     ContentPriority Priority,
     bool GenerateNow,
     Guid IdempotencyKey,
-    string CreatedBy);
+    string CreatedBy,
+    ProjectKind Kind = ProjectKind.YouTubeShort,
+    ContentSource Source = ContentSource.Manual,
+    bool RejectDuplicates = false,
+    bool DeferAnalysis = false);
 
 public sealed record ManualContentIdeaResult(
     Guid QuestionId,
@@ -317,10 +325,15 @@ public interface IManualContentIdeaService
         string idea,
         Guid? characterId,
         ContentPriority priority,
+        ProjectKind kind,
         CancellationToken cancellationToken);
 
     Task<ManualContentIdeaResult> RetryAnalysisAsync(
         Guid questionId,
+        CancellationToken cancellationToken);
+
+    Task<int> AnalyzePendingEditorialQuestionsAsync(
+        int maximumCount,
         CancellationToken cancellationToken);
 
     Task<ManualContentIdeaResult> ApproveAsync(
@@ -389,6 +402,8 @@ public interface IShortsAutomationService
     Task<int> ImportCommentsAsync(CancellationToken cancellationToken);
     Task<int> ProcessCommentsAsync(CancellationToken cancellationToken);
     Task<int> QueueTopQuestionsAsync(CancellationToken cancellationToken);
+    Task<int> QueueEditorialQuestionsAsync(
+        CancellationToken cancellationToken);
     Task<bool> QueueQuestionAsync(
         Guid questionId,
         CancellationToken cancellationToken);

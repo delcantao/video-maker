@@ -9,26 +9,36 @@ namespace VideoMaker.Worker;
 public sealed class ShortsAutomationWorker(
     IServiceScopeFactory scopeFactory,
     IOptions<ShortsOptions> options,
+    IOptions<EditorialQueueOptions> editorialOptions,
     ILogger<ShortsAutomationWorker> logger) : BackgroundService
 {
     private readonly ShortsOptions _options = options.Value;
+    private readonly EditorialQueueOptions _editorialOptions =
+        editorialOptions.Value;
 
     protected override async Task ExecuteAsync(
         CancellationToken stoppingToken)
     {
-        if (!_options.Enabled)
+        if (!_options.Enabled && !_editorialOptions.Enabled)
         {
             logger.LogInformation(
-                "Automação de Shorts desativada. Use Shorts:Enabled=true para iniciar o ciclo.");
+                "Automações de Shorts e fila editorial desativadas.");
             return;
         }
 
         await WaitForDatabaseAsync(stoppingToken);
-        var cycleInterval = TimeSpan.FromMinutes(
+        var shortsCycleInterval = TimeSpan.FromMinutes(
             Math.Max(1, _options.PollIntervalMinutes));
+        var editorialCycleInterval = TimeSpan.FromMinutes(
+            Math.Max(1, _editorialOptions.PollIntervalMinutes));
         var pipelineInterval = TimeSpan.FromSeconds(
-            Math.Max(2, _options.PipelinePollIntervalSeconds));
-        var nextCycleAt = DateTimeOffset.MinValue;
+            Math.Max(
+                2,
+                Math.Min(
+                    _options.PipelinePollIntervalSeconds,
+                    _editorialOptions.PipelinePollIntervalSeconds)));
+        var nextShortsCycleAt = DateTimeOffset.MinValue;
+        var nextEditorialCycleAt = DateTimeOffset.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -36,10 +46,14 @@ public sealed class ShortsAutomationWorker(
                 await using var scope = scopeFactory.CreateAsyncScope();
                 var automation = scope.ServiceProvider
                     .GetRequiredService<IShortsAutomationService>();
-                if (DateTimeOffset.UtcNow >= nextCycleAt)
+                var advanced = 0;
+                if (_options.Enabled &&
+                    DateTimeOffset.UtcNow >= nextShortsCycleAt)
                 {
                     var result = await automation.RunCycleAsync(stoppingToken);
-                    nextCycleAt = DateTimeOffset.UtcNow.Add(cycleInterval);
+                    nextShortsCycleAt =
+                        DateTimeOffset.UtcNow.Add(shortsCycleInterval);
+                    advanced += result.JobsAdvanced;
                     logger.LogInformation(
                         "Ciclo de Shorts concluído: {Imported} importados, " +
                         "{Processed} processados, {Queued} enfileirados e " +
@@ -49,16 +63,39 @@ public sealed class ShortsAutomationWorker(
                         result.VideosQueued,
                         result.JobsAdvanced);
                 }
-                else
+
+                if (_editorialOptions.Enabled &&
+                    DateTimeOffset.UtcNow >= nextEditorialCycleAt)
                 {
-                    var advanced = await automation.AdvanceJobsAsync(
+                    var ideas = scope.ServiceProvider
+                        .GetRequiredService<IManualContentIdeaService>();
+                    var analyzed =
+                        await ideas.AnalyzePendingEditorialQuestionsAsync(
+                            _editorialOptions.MaxQuestionsPerBatch,
+                            stoppingToken);
+                    var queued =
+                        await automation.QueueEditorialQuestionsAsync(
+                            stoppingToken);
+                    nextEditorialCycleAt =
+                        DateTimeOffset.UtcNow.Add(editorialCycleInterval);
+                    logger.LogInformation(
+                        "Ciclo editorial concluído: {Analyzed} analisada(s) e " +
+                        "{Queued} reservada(s).",
+                        analyzed,
+                        queued);
+                }
+
+                if (advanced == 0)
+                {
+                    advanced = await automation.AdvanceJobsAsync(
                         stoppingToken);
-                    if (advanced > 0)
-                    {
-                        logger.LogInformation(
-                            "{Count} etapa(s) do pipeline de Shorts avançada(s).",
-                            advanced);
-                    }
+                }
+
+                if (advanced > 0)
+                {
+                    logger.LogInformation(
+                        "{Count} etapa(s) dos pipelines automáticos avançada(s).",
+                        advanced);
                 }
             }
             catch (OperationCanceledException) when (
@@ -70,7 +107,7 @@ public sealed class ShortsAutomationWorker(
             {
                 logger.LogError(
                     exception,
-                    "O ciclo automático de Shorts falhou.");
+                    "O ciclo automático de conteúdo falhou.");
             }
 
             await Task.Delay(pipelineInterval, stoppingToken);
@@ -95,7 +132,7 @@ public sealed class ShortsAutomationWorker(
             {
                 logger.LogWarning(
                     exception,
-                    "Banco ainda indisponível para Shorts; nova tentativa em 2 segundos.");
+                    "Banco ainda indisponível para automação; nova tentativa em 2 segundos.");
                 await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
             }
         }

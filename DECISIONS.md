@@ -384,8 +384,8 @@ Cenas `stock_video` continuam buscando vídeos reais no Pexels e Pixabay. Soment
 quando nenhum vídeo compatível existir e a busca retornar uma imagem, o worker
 tenta animá-la com Vidu Q2 image-to-video. A imagem estática permanece como
 fallback final quando a chave não estiver configurada, a narração exceder dez
-segundos ou a chamada falhar. Cenas `ai_image` que receberam uma imagem real
-também passam pelo animador; diagramas e títulos permanecem estáticos.
+segundos, o orçamento do projeto estiver esgotado ou a chamada falhar.
+Diagramas e títulos permanecem estáticos.
 
 **Consequências:** ativar a animação não troca o provider visual padrão nem
 substitui stock videos já encontrados. Chamadas pagas ocorrem apenas no fallback
@@ -409,6 +409,144 @@ vídeos padrão e acrescenta dois segundos ao MP4 final sem alterar o
 planejamento ou os limites de duração das seis cenas. O arquivo, texto, tempos
 e volume podem ser trocados por configuração.
 
+## D-033 — Vídeos longos usam um perfil isolado e duração derivada do roteiro
+
+**Status:** aceita.
+
+A criação principal passa a oferecer os formatos rápido e longo. O formato
+`LongForm` usa `gpt-5.6-sol` por configuração para roteiro e cenas, sem trocar o
+modelo econômico dos demais fluxos. Seu prompt não recebe duração ou contagem
+de palavras: a resposta cobre o assunto com a profundidade necessária, sem
+repetição, e sua extensão define o plano.
+
+Depois do roteiro, a aplicação estima a duração a 165 palavras por minuto e
+calcula quantas cenas de 8–12 segundos, preferencialmente 10, formam uma
+combinação válida. Não há teto fixo no planejador. O prompt de cenas busca
+aproximadamente 75% de stock video e reserva IA, diagramas e títulos para
+trechos em que mídia real não seja adequada.
+
+**Consequências:** o tipo, modelo e plano ficam persistidos no projeto; jobs,
+revisão, thumbnail, voz, FFmpeg e publicação continuam reutilizando o pipeline
+existente. A estratégia híbrida não remove Pexels/Pixabay nem Veo/Vidu. Com o
+roteamento separado, `stock_video` permanece prioritário e `ai_video` usa o
+provider próprio descrito na D-034. Imagens de fallback de stock ainda podem
+usar o animador Vidu dentro do teto da D-037; sem credencial ou fora de seu
+limite, a imagem estática com movimento do FFmpeg continua sendo o fallback. O
+custo de Sol é versionado em `ApiPrices`.
+
+## D-034 — Stock video e vídeo IA têm rotas independentes
+
+**Status:** aceita.
+
+`stock_video` continua sendo mídia real e consulta Pexels/Pixabay diretamente.
+`ai_video` não reutiliza o provider de stock video: primeiro obtém uma
+imagem-base coerente pelo provider de imagem e depois envia o arquivo local,
+junto com o prompt visual da cena, ao provider image-to-video configurado em
+`AiVideoGeneration`.
+
+Quando essa capacidade está habilitada, o planejamento substitui
+`ai_image` por uma combinação limitada de `ai_video` e `stock_video`;
+`diagram` e `title` continuam estáticos. Quando a capacidade está desabilitada,
+`ai_video` e `ai_image` são omitidos do schema e fotografias/ilustrações usam
+vídeos prontos do banco público.
+
+O prompt de animação preserva sujeito, ambiente e identidade da imagem, pede
+movimento e câmera coerentes e rejeita morphing, textos, logos e elementos
+desconectados. A proveniência da imagem-base permanece no manifesto do MP4.
+
+**Consequências:** a configuração de vídeo IA deixa de compartilhar
+`AiProviders:Video` com StockMedia. Ausência de credencial ou falha em
+`ai_video` fica visível e acionável na cena, sem fallback silencioso para vídeo
+real. As animações opcionais de imagens vindas de `stock_video` continuam
+podendo conservar a imagem estática quando o Vidu não estiver disponível ou o
+orçamento da D-037 estiver esgotado.
+
+## D-035 — Lista editorial usa fila durável e limite próprio de publicação
+
+**Status:** aceita.
+
+O operador pode cadastrar em `/app/editorial-queue` uma lista de perguntas,
+escolhendo personagem, prioridade e formato: Short, vídeo curto ou vídeo longo.
+O cadastro é rápido e não executa providers; o worker normaliza, gera embedding,
+reserva a produção e reutiliza o pipeline principal.
+
+Duplicidades exatas e textualmente semelhantes são bloqueadas contra todas as
+perguntas e projetos. A análise em background também compara semanticamente
+com os embeddings dos fluxos de comentários, ideias manuais e da própria fila.
+Itens semanticamente repetidos ficam marcados como `Duplicate` e não geram
+projeto.
+
+**Consequências:** origem e formato são persistidos em `Questions` e
+`GeneratedVideos`; o worker mantém os perfis 9:16, 16:9 curto e 16:9 longo
+separados. `EditorialQueue:MaxPublicationsPerDay` limita reservas e uploads
+automáticos por dia UTC. A automação inicia desativada e só publica quando
+`Enabled`, `AutoPublish`, OAuth e permissão de upload estiverem válidos.
+
+## D-036 — Retry do rascunho retoma checkpoints persistidos
+
+**Status:** aceita.
+
+A primeira tentativa de `GenerateDraft` executa roteiro, cenas, thumbnail,
+áudio e visual em sequência. Se o próprio job for reagendado por falha
+transitória ou desligamento controlado do worker, as tentativas seguintes não
+recomeçam o projeto. O pipeline reutiliza roteiro e cenas existentes, valida os
+arquivos da thumbnail e dos assets no storage e executa somente as etapas
+ausentes.
+
+Uma cena nova é adicionada ao contexto pelo relacionamento do EF Core uma única
+vez. O código não adiciona novamente a mesma instância à coleção em memória
+depois de `db.Scenes.Add`, pois isso faria os loops de áudio e visual percorrerem
+a mesma cena duas vezes antes da próxima consulta ao banco.
+
+**Consequências:** uma falha na última cena não repete chamadas já concluídas
+de OpenAI, ElevenLabs, Vidu ou outros providers. Uma ação nova e explícita de
+**Gerar tudo novamente** continua criando um novo job e refazendo o conteúdo.
+Um registro de asset cujo arquivo desapareceu é considerado incompleto e pode
+ser regenerado na retomada.
+
+## D-037 — Vídeo IA possui teto por projeto e excedente usa stock video
+
+**Status:** aceita.
+
+`AiVideoGeneration:MaxVideosPerProject` define o número máximo de novas cenas
+geradas por IA em um projeto. O padrão inicial é dois. O provider de texto
+recebe essa restrição, mas o pipeline também normaliza a resposta e transforma
+qualquer `ai_video` excedente em `stock_video`.
+
+Fotografias e ilustrações não usam mais `ai_image` no planejamento novo: quando
+não ocupam uma das vagas de vídeo IA, buscam MP4 pronto no Pexels e depois no
+Pixabay. `diagram` e `title` permanecem estáticos. O animador de imagens
+encontradas como fallback compartilha o mesmo orçamento e não pode criar
+chamadas Vidu adicionais depois que o teto estiver reservado ou consumido.
+
+**Consequências:** um projeto padrão não dispara dezenas de jobs Vidu porque o
+modelo classificou muitas cenas como abstratas. Projetos antigos preservam
+vídeos IA válidos já pagos, mesmo quando excedem o novo teto, mas suas cenas
+pendentes excedentes migram para stock video ao retomar o job. O limite aceita
+zero para desabilitar novas animações sem remover os providers existentes.
+
+## D-038 — Google Cloud TTS é alternativa configurável ao ElevenLabs
+
+**Status:** aceita.
+
+`GoogleTTS` implementa o mesmo `ITextToSpeechService` já usado pelo pipeline.
+O provider ativo continua selecionado por `AiProviders:Speech:Provider`; Fake e
+ElevenLabs permanecem disponíveis. O Google usa Application Default
+Credentials com escopo `cloud-platform`, e não reutiliza `ApiKey`.
+
+A síntese síncrona solicita WAV `LINEAR16` e insere marcas SSML antes de cada
+palavra. Quando a voz retorna `SSML_MARK`, os timestamps alimentam alinhamento
+e SRT. Se uma família não oferecer essas marcas, o adaptador calcula
+alinhamento proporcional sobre a duração lida do próprio WAV, sem bloquear o
+restante do pipeline.
+
+**Consequências:** `VoiceId` passa a aceitar o nome de voz do Google quando esse
+é o provider ativo, e `LanguageCode` deve ser um locale BCP-47 completo. Toda
+chamada é registrada como `GoogleTTS`; o custo usa a quantidade estimada de
+caracteres faturáveis e preços versionados por família de voz em `ApiPrices`.
+Credenciais, habilitação da API, faturamento e quotas continuam sendo ações
+operacionais do ambiente.
+
 ## Pontos em aberto
 
 - As credenciais reais do Vidu Q2 ainda precisam ser fornecidas e a integração
@@ -418,12 +556,12 @@ e volume podem ser trocados por configuração.
   automática de comentários for desejada; upload não depende disso.
 - Não foi decidido quando habilitar `Shorts:Enabled` e se `AutoPublish` deve
   permanecer ativo em cada ambiente.
+- Não foi decidido em quais ambientes habilitar `EditorialQueue:Enabled`; o
+  limite padrão aceito é de seis publicações diárias quando ativada.
 - Não foi escolhido ambiente de produção, autenticação geral, storage em nuvem
   ou política de backup.
 - A reconciliação automática com faturas dos providers tem contrato reservado,
   mas não foi solicitada nem implementada.
-- O retorno de Google Veo/Vidu como padrão visual é uma possibilidade
-  preservada, sem prazo ou decisão.
 
 O inventário completo de itens abertos e do que está fora do compromisso atual
 fica em `ROADMAP.md`.

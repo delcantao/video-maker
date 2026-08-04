@@ -286,6 +286,9 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
             entity.ToTable("Questions");
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Source).HasConversion<string>().HasMaxLength(32);
+            entity.Property(x => x.TargetKind)
+                .HasConversion<string>()
+                .HasMaxLength(32);
             entity.Property(x => x.Priority).HasConversion<string>().HasMaxLength(24);
             entity.Property(x => x.RawInput).HasColumnType("text");
             entity.Property(x => x.Text).HasColumnType("text");
@@ -311,6 +314,7 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
                 .IsUnique()
                 .HasFilter("\"IdempotencyKey\" IS NOT NULL");
             entity.HasIndex(x => new { x.Source, x.CreatedAt });
+            entity.HasIndex(x => new { x.Source, x.Status, x.CreatedAt });
             entity.HasOne(x => x.Cluster)
                 .WithMany(x => x.Questions)
                 .HasForeignKey(x => x.ClusterId)
@@ -365,6 +369,12 @@ public sealed class VideoMakerDbContext(DbContextOptions<VideoMakerDbContext> op
         {
             entity.ToTable("GeneratedVideos");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.Source)
+                .HasConversion<string>()
+                .HasMaxLength(32);
+            entity.Property(x => x.Kind)
+                .HasConversion<string>()
+                .HasMaxLength(32);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
             entity.Property(x => x.TextModel).HasMaxLength(160);
             entity.Property(x => x.EmbeddingModel).HasMaxLength(160);

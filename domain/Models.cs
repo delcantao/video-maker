@@ -150,7 +150,8 @@ public enum ProjectStatus
 public enum ProjectKind
 {
     Standard,
-    YouTubeShort
+    YouTubeShort,
+    LongForm
 }
 
 public enum SceneStatus

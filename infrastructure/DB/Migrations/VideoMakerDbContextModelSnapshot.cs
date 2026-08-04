@@ -406,6 +406,11 @@ namespace VideoMaker.Infrastructure.Migrations
                         .HasPrecision(20, 8)
                         .HasColumnType("numeric(20,8)");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<int?>("ProcessingSeconds")
                         .HasColumnType("integer");
 
@@ -417,6 +422,11 @@ namespace VideoMaker.Infrastructure.Migrations
 
                     b.Property<Guid>("QuestionClusterId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<DateTimeOffset?>("StartedAt")
                         .HasColumnType("timestamp with time zone");
@@ -688,6 +698,11 @@ namespace VideoMaker.Infrastructure.Migrations
                     b.Property<int?>("SuggestedDurationSeconds")
                         .HasColumnType("integer");
 
+                    b.Property<string>("TargetKind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<string>("Text")
                         .IsRequired()
                         .HasColumnType("text");
@@ -708,6 +723,8 @@ namespace VideoMaker.Infrastructure.Migrations
                         .HasFilter("\"IdempotencyKey\" IS NOT NULL");
 
                     b.HasIndex("Source", "CreatedAt");
+
+                    b.HasIndex("Source", "Status", "CreatedAt");
 
                     b.ToTable("Questions", (string)null);
                 });

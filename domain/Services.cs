@@ -23,6 +23,7 @@ public sealed class ScriptGenerationRequest
     public string? Notes { get; set; }
     public string? CharacterSystemPrompt { get; set; }
     public string? Model { get; set; }
+    public bool UseNaturalLength { get; set; }
 }
 
 public sealed class GeneratedScript
@@ -49,6 +50,10 @@ public sealed class SceneGenerationRequest
     public int MaxSceneDurationSeconds { get; set; } = 6;
     public string VideoFormat { get; set; } = "16:9";
     public string? Model { get; set; }
+    public bool PreferStockMedia { get; set; }
+    public int StockMediaTargetPercent { get; set; } = 75;
+    public bool ReplaceStaticImagesWithAiVideo { get; set; }
+    public int MaxAiVideoScenes { get; set; } = 2;
 }
 
 public sealed class GeneratedScene

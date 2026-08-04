@@ -12,7 +12,7 @@ namespace VideoMaker.Infrastructure;
 public sealed class ViduQ2VideoGenerationService(
     HttpClient httpClient,
     LocalFileStorage storage,
-    IOptions<AiProviderOptions> aiOptions,
+    IOptions<AiVideoGenerationOptions> aiVideoOptions,
     IOptions<WorkerOptions> workerOptions,
     IVideoApiUsageTracker? usageTracker = null) : IVideoGenerationService
 {
@@ -23,13 +23,26 @@ public sealed class ViduQ2VideoGenerationService(
         ["16:9", "9:16", "3:4", "4:3", "1:1"];
     private static readonly HashSet<string> Resolutions =
         ["540p", "720p", "1080p"];
-    private readonly VideoProviderOptions _options = aiOptions.Value.Video;
+    private readonly AiVideoGenerationOptions _options = aiVideoOptions.Value;
     private readonly int _maxAttempts = Math.Max(1, workerOptions.Value.MaxAttempts);
 
     public async Task<VideoGenerationResult> GenerateAsync(
         VideoGenerationRequest request,
         CancellationToken cancellationToken)
     {
+        if (!_options.Enabled)
+        {
+            throw new ProviderException(
+                "A geração de vídeo por IA está desativada.");
+        }
+
+        if (string.IsNullOrWhiteSpace(_options.ApiKey))
+        {
+            throw new ProviderException(
+                "A chave do Vidu não foi configurada em " +
+                "AiVideoGeneration:ApiKey.");
+        }
+
         var duration = VideoDuration.NormalizeForViduQ2(request.DurationSeconds);
         var resolution = NormalizeResolution(request.Resolution);
         var prompt = NormalizePrompt(request.Prompt);

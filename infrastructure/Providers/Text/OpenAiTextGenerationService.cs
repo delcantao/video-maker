@@ -80,14 +80,25 @@ public sealed class OpenAiTextGenerationService(
             80,
             1_200);
 
+        var lengthInstruction = request.UseNaturalLength
+            ? """
+              Não existe duração nem quantidade de palavras predefinida. Desenvolva
+              todos os aspectos relevantes necessários para responder bem à pergunta.
+              A extensão da resposta determinará a duração do vídeo e a quantidade
+              de cenas. Não encurte artificialmente o conteúdo, mas também não use
+              repetição, recapitulação ou preenchimento para torná-lo maior.
+              """
+            : $"""
+               Duração desejada: {request.DesiredDurationSeconds} segundos
+               Quantidade aproximada: {desiredWords} palavras
+               """;
         var userPrompt =
             $"""
             [DADOS DA SOLICITAÇÃO DO USUÁRIO]
 
             Pergunta original: {request.OriginalQuestion}
             Idioma do roteiro: {request.Language}
-            Duração desejada: {request.DesiredDurationSeconds} segundos
-            Quantidade aproximada: {desiredWords} palavras
+            {lengthInstruction}
             Público-alvo: {request.TargetAudience}
             Estilo de comunicação: {request.Style}
             Observações adicionais: {request.Notes ?? "nenhuma"}
@@ -115,6 +126,9 @@ public sealed class OpenAiTextGenerationService(
             request.CharacterSystemPrompt)
             ? "Narre de forma educativa, clara, humana e consistente."
             : request.CharacterSystemPrompt.Trim();
+        var generalRules = request.UseNaturalLength
+            ? _generalScriptRules[..^1]
+            : _generalScriptRules;
         var systemPrompt =
             $"""
             Você é um roteirista especializado em vídeos educativos narrados.
@@ -124,7 +138,7 @@ public sealed class OpenAiTextGenerationService(
             Crie um roteiro no idioma solicitado pelo usuário. O roteiro deve responder
             diretamente à pergunta original e funcionar naturalmente quando falado em voz alta.
 
-            {string.Join('\n', _generalScriptRules)}
+            {string.Join('\n', generalRules)}
 
             [ESTRUTURA NARRATIVA]
 
@@ -192,6 +206,29 @@ public sealed class OpenAiTextGenerationService(
         CancellationToken cancellationToken)
     {
         var plannedDurations = SceneDurationPlanner.Create(request);
+        var aiVideoEnabled =
+            request.ReplaceStaticImagesWithAiVideo &&
+            request.MaxAiVideoScenes > 0;
+        var exceptionalVisualTypes = aiVideoEnabled
+            ? "ai_video, diagram ou title"
+            : "diagram ou title";
+        var allowedTypes = AllowedSceneVisualTypes(request);
+        var visualStrategy = request.PreferStockMedia
+            ? $"Use stock_video em aproximadamente {request.StockMediaTargetPercent}% das cenas, " +
+              "priorizando vídeos reais para pessoas, lugares, processos, natureza e objetos. " +
+              $"Reserve {exceptionalVisualTypes} para conceitos abstratos, " +
+              "processos invisíveis, períodos sem registro visual adequado ou trechos em que " +
+              "a mídia de banco não consiga representar o conteúdo com fidelidade. " +
+              "Não force mídia de IA quando um vídeo real comunicar melhor a informação. "
+            : "";
+        var generatedVisualRule = aiVideoEnabled
+            ? $"Use ai_video em no máximo {request.MaxAiVideoScenes} cenas. " +
+              "Toda outra fotografia ou ilustração que ficaria estática deve usar " +
+              "stock_video com vídeo pronto de banco público. Não use ai_image; " +
+              "diagram e title continuam estáticos. "
+            : "Não use ai_image nem ai_video. Toda fotografia ou ilustração que " +
+              "ficaria estática deve usar stock_video com vídeo pronto de banco " +
+              "público; diagram e title continuam estáticos. ";
         var systemPrompt =
             $"Divida o roteiro em exatamente {request.TargetSceneCount} cenas educativas coerentes. " +
             $"Cada cena deve durar entre {request.MinSceneDurationSeconds} e " +
@@ -201,7 +238,9 @@ public sealed class OpenAiTextGenerationService(
             "Narration e caption devem estar em português do Brasil. " +
             "VisualPrompt deve estar obrigatoriamente em inglês e descrever sujeito, ambiente, movimento, " +
             "câmera, iluminação e estilo. Nunca peça texto, letras, legendas, logos ou marcas na imagem. " +
-            "Use somente estes visual_type: ai_video, ai_image, diagram, title, stock_video.";
+            visualStrategy +
+            generatedVisualRule +
+            $"Use somente estes visual_type: {string.Join(", ", allowedTypes)}.";
         var userPrompt =
             $"Pergunta: {request.OriginalQuestion}\n" +
             $"Formato: {request.VideoFormat}\n" +
@@ -228,16 +267,28 @@ public sealed class OpenAiTextGenerationService(
                 $"{request.TargetSceneCount}.");
         }
 
-        var allowedTypes = new HashSet<string>(
-            ["ai_video", "ai_image", "diagram", "title", "stock_video"],
+        var allowedTypeSet = allowedTypes.ToHashSet(
             StringComparer.OrdinalIgnoreCase);
+        var aiVideoCount = 0;
         return output.Scenes
             .OrderBy(x => x.Order)
             .Select((scene, index) =>
             {
-                var visualType = allowedTypes.Contains(scene.VisualType)
+                var visualType = allowedTypeSet.Contains(scene.VisualType)
                     ? scene.VisualType.ToLowerInvariant()
-                    : "ai_image";
+                    : "stock_video";
+                if (visualType == "ai_video")
+                {
+                    if (aiVideoCount >= request.MaxAiVideoScenes)
+                    {
+                        visualType = "stock_video";
+                    }
+                    else
+                    {
+                        aiVideoCount++;
+                    }
+                }
+
                 return new GeneratedScene
                 {
                     Order = index + 1,
@@ -537,6 +588,13 @@ public sealed class OpenAiTextGenerationService(
         additionalProperties = false
     };
 
+    private static string[] AllowedSceneVisualTypes(
+        SceneGenerationRequest request) =>
+        request.ReplaceStaticImagesWithAiVideo &&
+        request.MaxAiVideoScenes > 0
+            ? ["ai_video", "diagram", "title", "stock_video"]
+            : ["diagram", "title", "stock_video"];
+
     private static object CreateScenesSchema(SceneGenerationRequest request) => new
     {
         type = "object",
@@ -557,7 +615,7 @@ public sealed class OpenAiTextGenerationService(
                         visual_type = new
                         {
                             type = "string",
-                            @enum = new[] { "ai_video", "ai_image", "diagram", "title", "stock_video" }
+                            @enum = AllowedSceneVisualTypes(request)
                         },
                         visual_prompt = new { type = "string" },
                         caption = new { type = "string" },

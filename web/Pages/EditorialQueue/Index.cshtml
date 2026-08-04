@@ -1,0 +1,222 @@
+@page "/app/editorial-queue"
+@model VideoMaker.Web.Pages.EditorialQueue.IndexModel
+@{
+    ViewData["Title"] = "Fila editorial";
+}
+
+<section class="page-shell editorial-page">
+    <div class="page-heading editorial-heading">
+        <div>
+            <span class="eyebrow">PUBLICAÇÃO AUTOMÁTICA</span>
+            <h1>Fila editorial</h1>
+            <p>Cadastre perguntas em lote. O worker valida duplicidades, gera os vídeos no formato escolhido e publica respeitando o limite diário.</p>
+        </div>
+        <div class="editorial-heading-actions">
+            <span class="shorts-heading-status">
+                <span class="status-dot @(Model.Options.Enabled ? "ready" : "idle")"></span>
+                @(Model.Options.Enabled ? "Automação ativa" : "Automação desativada")
+            </span>
+            @if (Model.Options.Enabled)
+            {
+                <form method="post" asp-page-handler="Run">
+                    <button class="secondary-button" type="submit">Executar ciclo agora</button>
+                </form>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.OperationMessage))
+    {
+        <div class="shorts-message @(Model.OperationFailed ? "error" : "success")">
+            @Model.OperationMessage
+        </div>
+    }
+
+    <section class="editorial-summary" aria-label="Resumo da fila editorial">
+        <article>
+            <span>LIMITE DIÁRIO</span>
+            <strong>@Model.Options.MaxPublicationsPerDay</strong>
+            <small>publicações por dia</small>
+        </article>
+        <article>
+            <span>RESERVADAS HOJE</span>
+            <strong>@Model.ReservedToday</strong>
+            <small>@Model.RemainingToday vaga(s) restante(s)</small>
+        </article>
+        <article>
+            <span>PUBLICADAS HOJE</span>
+            <strong>@Model.PublishedToday</strong>
+            <small>horário UTC</small>
+        </article>
+        <article class="editorial-channel">
+            <span>CANAL DE PUBLICAÇÃO</span>
+            @if (Model.YouTubeAccount is null)
+            {
+                <strong>Não identificado</strong>
+                <small>Conecte o YouTube antes da publicação.</small>
+            }
+            else
+            {
+                <strong>@Model.YouTubeAccount.ChannelTitle</strong>
+                <small>@Model.YouTubeAccount.ChannelId</small>
+            }
+        </article>
+    </section>
+
+    @if (!Model.Options.Enabled)
+    {
+        <div class="editorial-warning">
+            As perguntas podem ser cadastradas agora, mas só serão processadas depois que
+            <code>EditorialQueue__Enabled=true</code> for aplicado ao worker.
+        </div>
+    }
+
+    <div class="editorial-layout">
+        <section class="ideas-card editorial-create-card">
+            <div class="ideas-card-heading">
+                <div>
+                    <span class="eyebrow">NOVO LOTE</span>
+                    <h2>Perguntas para produzir</h2>
+                </div>
+                <span>máx. @Model.Options.MaxQuestionsPerBatch</span>
+            </div>
+
+            <form method="post" asp-page-handler="Add">
+                <label>
+                    <span>Uma pergunta por linha</span>
+                    <textarea asp-for="Input.Questions"
+                              rows="11"
+                              maxlength="50000"
+                              placeholder="Como funcionam os cabos submarinos?&#10;Por que o céu muda de cor no pôr do sol?&#10;O que aconteceria se a Lua desaparecesse?"
+                              required></textarea>
+                    <small>Itens iguais ou semelhantes a perguntas e projetos anteriores são bloqueados.</small>
+                </label>
+
+                <fieldset class="editorial-format-fieldset">
+                    <legend>Formato do lote</legend>
+                    <div class="editorial-format-grid">
+                        <label>
+                            <input asp-for="Input.Kind" type="radio"
+                                   value="@ProjectKind.YouTubeShort" />
+                            <span>
+                                <strong>Short</strong>
+                                <small>Vertical 9:16, seis cenas e vinheta.</small>
+                            </span>
+                        </label>
+                        <label>
+                            <input asp-for="Input.Kind" type="radio"
+                                   value="@ProjectKind.Standard" />
+                            <span>
+                                <strong>Vídeo curto</strong>
+                                <small>Horizontal 16:9, duração configurada.</small>
+                            </span>
+                        </label>
+                        <label>
+                            <input asp-for="Input.Kind" type="radio"
+                                   value="@ProjectKind.LongForm"
+                                   disabled="@(!Model.LongFormEnabled)" />
+                            <span>
+                                <strong>Vídeo longo</strong>
+                                <small>@(Model.LongFormEnabled ? "Horizontal; o roteiro define a duração." : "Desativado na configuração.")</small>
+                            </span>
+                        </label>
+                    </div>
+                </fieldset>
+
+                <div class="ideas-form-row">
+                    <label>
+                        <span>Personagem</span>
+                        <select asp-for="Input.CharacterId">
+                            @foreach (var character in Model.Characters)
+                            {
+                                <option value="@character.Id">@character.Name@(character.IsDefault ? " · padrão" : "")</option>
+                            }
+                        </select>
+                    </label>
+                    <label>
+                        <span>Prioridade</span>
+                        <select asp-for="Input.Priority">
+                            <option value="@ContentPriority.Normal">Normal</option>
+                            <option value="@ContentPriority.High">Alta</option>
+                            <option value="@ContentPriority.Mandatory">Obrigatória</option>
+                        </select>
+                    </label>
+                </div>
+
+                <button class="primary-button ideas-submit" type="submit">
+                    <span>Cadastrar perguntas</span>
+                    <small>Validar e incluir na ordem de produção</small>
+                </button>
+            </form>
+        </section>
+
+        <section class="ideas-card editorial-list-card">
+            <div class="ideas-card-heading">
+                <div>
+                    <span class="eyebrow">PRODUÇÃO</span>
+                    <h2>Perguntas cadastradas</h2>
+                </div>
+                <span>@Model.Questions.Count</span>
+            </div>
+
+            @if (Model.Questions.Count == 0)
+            {
+                <div class="ideas-empty-state">
+                    <span>✦</span>
+                    <h2>A fila está vazia</h2>
+                    <p>Cadastre o primeiro lote para iniciar a produção automática.</p>
+                </div>
+            }
+            else
+            {
+                <div class="editorial-question-list">
+                    @foreach (var item in Model.Questions)
+                    {
+                        var status = item.VideoStatus?.ToString() ??
+                                     item.QuestionStatus.ToString();
+                        <article class="editorial-question-row">
+                            <div class="editorial-question-main">
+                                <div>
+                                    <span class="editorial-kind @item.Kind.ToString().ToLowerInvariant()">
+                                        @(item.Kind switch
+                                        {
+                                            ProjectKind.YouTubeShort => "SHORT",
+                                            ProjectKind.LongForm => "VÍDEO LONGO",
+                                            _ => "VÍDEO CURTO"
+                                        })
+                                    </span>
+                                    <span class="ideas-status @status.ToLowerInvariant()">@status</span>
+                                    @if (item.Priority != ContentPriority.Normal)
+                                    {
+                                        <span class="ideas-priority-label">@item.Priority</span>
+                                    }
+                                </div>
+                                <strong>@item.Question</strong>
+                                @if (!string.IsNullOrWhiteSpace(item.ProvisionalTitle))
+                                {
+                                    <small>@item.ProvisionalTitle</small>
+                                }
+                                <small>@item.CharacterName · @item.CreatedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</small>
+                                @if (!string.IsNullOrWhiteSpace(item.Error))
+                                {
+                                    <span class="editorial-row-error">@item.Error</span>
+                                }
+                            </div>
+                            <div class="editorial-question-actions">
+                                @if (item.ProjectId.HasValue)
+                                {
+                                    <a class="secondary-button" href="/app/projects/@item.ProjectId">Abrir projeto</a>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(item.YouTubeUrl))
+                                {
+                                    <a class="primary-button" href="@item.YouTubeUrl"
+                                       target="_blank" rel="noreferrer">Ver no YouTube</a>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    </div>
+</section>

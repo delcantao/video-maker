@@ -147,6 +147,136 @@ public sealed class SceneGenerationTests
             .GetProperty("suggested_video_duration_seconds");
         Assert.Equal(5, durationSchema.GetProperty("minimum").GetInt32());
         Assert.Equal(8, durationSchema.GetProperty("maximum").GetInt32());
+        var visualTypes = scenesSchema
+            .GetProperty("items")
+            .GetProperty("properties")
+            .GetProperty("visual_type")
+            .GetProperty("enum")
+            .EnumerateArray()
+            .Select(item => item.GetString())
+            .ToArray();
+        Assert.Contains("stock_video", visualTypes);
+        Assert.DoesNotContain("ai_image", visualTypes);
+        Assert.DoesNotContain("ai_video", visualTypes);
+    }
+
+    [Fact]
+    public async Task LongFormPromptUsesNaturalLengthAndSolOverride()
+    {
+        var handler = new ScriptResponseHandler();
+        using var client = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("https://api.openai.com/v1/")
+        };
+        var service = new OpenAiTextGenerationService(
+            client,
+            Options.Create(new AiProviderOptions
+            {
+                Text = new TextProviderOptions
+                {
+                    Provider = "OpenAI",
+                    Model = "economical-model",
+                    ApiKey = "test-only"
+                }
+            }),
+            Options.Create(new WorkerOptions { MaxAttempts = 1 }));
+
+        await service.GenerateScriptAsync(
+            new ScriptGenerationRequest
+            {
+                OriginalQuestion = "Como as cidades evoluem?",
+                Model = "gpt-5.6-sol",
+                UseNaturalLength = true
+            },
+            CancellationToken.None);
+
+        using var body = JsonDocument.Parse(handler.RequestBody!);
+        Assert.Equal(
+            "gpt-5.6-sol",
+            body.RootElement.GetProperty("model").GetString());
+        var input = body.RootElement.GetProperty("input");
+        var systemPrompt = input[0].GetProperty("content").GetString()!;
+        var userPrompt = input[1].GetProperty("content").GetString()!;
+        Assert.Contains(
+            "Não existe duração nem quantidade de palavras predefinida",
+            userPrompt);
+        Assert.Contains(
+            "A extensão da resposta determinará a duração do vídeo",
+            userPrompt);
+        Assert.DoesNotContain("Duração desejada:", userPrompt);
+        Assert.DoesNotContain("Quantidade aproximada:", userPrompt);
+        Assert.DoesNotContain(
+            "Respeite aproximadamente a duração",
+            systemPrompt);
+    }
+
+    [Fact]
+    public async Task LongFormScenePromptPrioritizesStockMedia()
+    {
+        var handler = new OpenAiResponseHandler(sceneCount: 3);
+        using var client = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("https://api.openai.com/v1/")
+        };
+        var service = new OpenAiTextGenerationService(
+            client,
+            Options.Create(new AiProviderOptions
+            {
+                Text = new TextProviderOptions
+                {
+                    Provider = "OpenAI",
+                    Model = "test-model",
+                    ApiKey = "test-only"
+                }
+            }),
+            Options.Create(new WorkerOptions { MaxAttempts = 1 }));
+
+        await service.GenerateScenesAsync(
+            new SceneGenerationRequest
+            {
+                OriginalQuestion = "Como funciona?",
+                Script = "Um roteiro suficientemente longo para ser dividido em três cenas.",
+                DesiredDurationSeconds = 30,
+                TargetSceneCount = 3,
+                MinSceneDurationSeconds = 8,
+                MaxSceneDurationSeconds = 12,
+                PreferStockMedia = true,
+                StockMediaTargetPercent = 75,
+                ReplaceStaticImagesWithAiVideo = true,
+                MaxAiVideoScenes = 2
+            },
+            CancellationToken.None);
+
+        using var body = JsonDocument.Parse(handler.RequestBody!);
+        var systemPrompt = body.RootElement
+            .GetProperty("input")[0]
+            .GetProperty("content")
+            .GetString()!;
+        Assert.Contains(
+            "stock_video em aproximadamente 75% das cenas",
+            systemPrompt);
+        Assert.Contains("Reserve ai_video, diagram ou title", systemPrompt);
+        Assert.Contains("Não use ai_image", systemPrompt);
+        Assert.Contains(
+            "fotografia ou ilustração que ficaria estática",
+            systemPrompt);
+        Assert.Contains("ai_video em no máximo 2 cenas", systemPrompt);
+        var visualTypes = body.RootElement
+            .GetProperty("text")
+            .GetProperty("format")
+            .GetProperty("schema")
+            .GetProperty("properties")
+            .GetProperty("scenes")
+            .GetProperty("items")
+            .GetProperty("properties")
+            .GetProperty("visual_type")
+            .GetProperty("enum")
+            .EnumerateArray()
+            .Select(item => item.GetString())
+            .ToArray();
+        Assert.Contains("stock_video", visualTypes);
+        Assert.Contains("ai_video", visualTypes);
+        Assert.DoesNotContain("ai_image", visualTypes);
     }
 
     [Fact]

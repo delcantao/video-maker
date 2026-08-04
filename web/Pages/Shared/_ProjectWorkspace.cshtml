@@ -14,7 +14,20 @@
             </div>
             <h1>@Model.Title</h1>
             <p>@Model.Question</p>
-            <span class="narrator-chip">Narradora: @Model.CharacterName</span>
+            <div class="workspace-chips">
+                <span class="format-chip">@KindLabel(Model.Kind)</span>
+                <span class="narrator-chip">Narradora: @Model.CharacterName</span>
+                @if (Model.Kind == ProjectKind.LongForm &&
+                     Model.DesiredDurationSeconds is not null &&
+                     Model.TargetSceneCount is not null)
+                {
+                    <span class="plan-chip">
+                        ~@FormatDuration(Model.DesiredDurationSeconds.Value) ·
+                        @Model.TargetSceneCount cenas de
+                        @Model.MinSceneDurationSeconds–@Model.MaxSceneDurationSeconds s
+                    </span>
+                }
+            </div>
         </div>
         <div class="workspace-actions">
             @if (Model.YouTubeAccount is not null)
@@ -140,9 +153,9 @@
 
     <section class="provider-diagnostics" aria-label="Provedores ativos">
         <div><span>Personagem</span><strong>@Model.CharacterName</strong></div>
-        <div><span>Texto</span><strong>@Model.Providers.Text</strong></div>
+        <div><span>Texto</span><strong>@Model.TextProviderLabel</strong></div>
         <div><span>Voz</span><strong>@Model.Providers.Speech</strong></div>
-        <div><span>Vídeo</span><strong>@Model.Providers.Video</strong></div>
+        <div><span>Vídeo</span><strong>@Model.VisualStrategyLabel</strong></div>
         <div><span>Imagem</span><strong>@Model.Providers.Image</strong></div>
     </section>
 
@@ -669,6 +682,13 @@
         VisualType.Diagram => "Diagrama",
         VisualType.StockVideo => "Stock video",
         _ => "Título"
+    };
+
+    private static string KindLabel(ProjectKind kind) => kind switch
+    {
+        ProjectKind.YouTubeShort => "YouTube Short",
+        ProjectKind.LongForm => "Vídeo longo",
+        _ => "Vídeo rápido"
     };
 
     private static string FormatDuration(double seconds)

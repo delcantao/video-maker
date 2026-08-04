@@ -13,14 +13,14 @@ namespace VideoMaker.Infrastructure;
 public sealed class GoogleVeoVideoGenerationService(
     HttpClient httpClient,
     LocalFileStorage storage,
-    IOptions<AiProviderOptions> aiOptions,
+    IOptions<AiVideoGenerationOptions> aiVideoOptions,
     IOptions<WorkerOptions> workerOptions,
     IVideoApiUsageTracker? usageTracker = null) : IVideoGenerationService
 {
     private const string CloudPlatformScope =
         "https://www.googleapis.com/auth/cloud-platform";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly VideoProviderOptions _options = aiOptions.Value.Video;
+    private readonly AiVideoGenerationOptions _options = aiVideoOptions.Value;
     private readonly int _maxAttempts = Math.Max(1, workerOptions.Value.MaxAttempts);
 
     public async Task<VideoGenerationResult> GenerateAsync(

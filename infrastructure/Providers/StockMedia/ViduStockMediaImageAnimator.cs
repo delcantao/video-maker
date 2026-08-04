@@ -7,14 +7,14 @@ namespace VideoMaker.Infrastructure;
 public sealed class ViduStockMediaImageAnimator(
     ViduQ2VideoGenerationService vidu,
     IOptions<StockMediaOptions> stockMediaOptions,
-    IOptions<AiProviderOptions> aiProviderOptions,
+    IOptions<AiVideoGenerationOptions> aiVideoOptions,
     ILogger<ViduStockMediaImageAnimator> logger)
     : IStockMediaImageAnimator
 {
     private readonly StockMediaImageFallbackAnimationOptions _options =
         stockMediaOptions.Value.ImageFallbackAnimation;
-    private readonly VideoProviderOptions _videoOptions =
-        aiProviderOptions.Value.Video;
+    private readonly AiVideoGenerationOptions _aiVideoOptions =
+        aiVideoOptions.Value;
 
     public async Task<VideoGenerationResult?> TryAnimateAsync(
         StockMediaAsset source,
@@ -29,11 +29,16 @@ public sealed class ViduStockMediaImageAnimator(
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(_videoOptions.ApiKey))
+        if (!_aiVideoOptions.Enabled ||
+            !_aiVideoOptions.Provider.Equals(
+                "ViduQ2",
+                StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(_aiVideoOptions.ApiKey))
         {
             logger.LogInformation(
                 "A imagem {Provider}/{AssetId} da cena {SceneId} permanecerá " +
-                "estática porque a chave do Vidu não está configurada.",
+                "estática porque o Vidu image-to-video não está habilitado " +
+                "ou sua chave não está configurada.",
                 source.Provider,
                 source.ProviderAssetId,
                 request.SceneId);

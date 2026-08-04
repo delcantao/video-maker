@@ -8,6 +8,8 @@ e o que ainda não foi decidido. Possibilidades não são compromissos.
 ### Pipeline principal
 
 - Projeto editável por cenas a partir de uma pergunta.
+- Criação unificada de vídeos rápidos e longos; no modo longo, a resposta de
+  `gpt-5.6-sol` define duração e quantidade de cenas de 8–12 segundos.
 - Roteiro educativo estruturado, planejamento de cenas e personagem narrador.
 - Geração/regeneração independente de áudio e visual.
 - Alinhamento, SRT, revisão de duração e bloqueio de render explicável.
@@ -18,14 +20,22 @@ e o que ainda não foi decidido. Possibilidades não são compromissos.
 
 - Fake para execução local e testes.
 - OpenAI para roteiro, cenas, normalização, embedding e thumbnails.
-- ElevenLabs para voz com timestamps.
+- ElevenLabs e Google Cloud TTS como alternativas de voz com alinhamento.
 - Stock media real com Pexels e Pixabay, download, proveniência, exclusão do
   asset atual na regeneração e seleção por proximidade com a duração do áudio.
 - Fallback híbrido que preserva stock videos e anima com Vidu Q2 somente a
   imagem retornada quando não existe vídeo compatível; falhas conservam a
   imagem estática. Imagens reais de cenas `ai_image` usam o mesmo animador,
   enquanto diagramas e títulos continuam estáticos.
+- Roteamento separado de `ai_video`: uma imagem-base coerente é obtida pelo
+  provider de imagem e enviada com o prompt contextual ao provider
+  image-to-video, sem substituir a cena por stock video.
+- Com vídeo IA habilitado, o planejamento mantém `stock_video` e troca apenas
+  cenas fotográficas/ilustrativas `ai_image` por `ai_video`; diagramas e títulos
+  continuam estáticos.
 - Google Veo 3.1 e Vidu Q2 disponíveis por configuração.
+- Estratégia de vídeo longo com StockMedia prioritário e IA/diagramas em
+  trechos sem representação real adequada.
 
 ### Thumbnails
 
@@ -57,6 +67,10 @@ e o que ainda não foi decidido. Possibilidades não são compromissos.
 - Vinheta vertical de dois segundos em todo Short, com “Inaê Responde”
   sincronizado à explosão e composto com a mesma fonte das thumbnails.
 - Limite diário e publicação automática configurável.
+- Fila editorial em lote com formatos Short, vídeo curto e vídeo longo.
+- Validação de duplicidade contra perguntas e projetos de todos os pipelines,
+  seguida de comparação semântica no worker.
+- Produção e publicação automáticas com teto editorial configurável por dia.
 
 ### Custos
 
@@ -77,18 +91,22 @@ e o que ainda não foi decidido. Possibilidades não são compromissos.
 Estas ações não exigem nova arquitetura, mas dependem de credenciais ou decisão
 do operador:
 
-1. Fornecer a API key do Vidu Q2 para ativar a animação real das imagens de
-   fallback e validar a integração contra a conta.
+1. Fornecer a API key do Vidu Q2, habilitar `AiVideoGeneration` e validar
+   image-to-video contra a conta real.
 2. Reconectar a conta do YouTube concedendo `youtube.force-ssl` antes de ativar
    importação automática de comentários.
 3. Revisar quotas, limites diários e privacidade antes de definir
    `Shorts:Enabled=true`.
 4. Decidir por ambiente se `Shorts:AutoPublish` deve publicar automaticamente
    ou parar em `ReadyToPublish`.
-5. Manter os preços públicos em `ApiPrices` atualizados quando os providers
+5. Habilitar `EditorialQueue:Enabled` somente depois de revisar o limite diário,
+   a conta conectada e `EditorialQueue:AutoPublish`.
+6. Manter os preços públicos em `ApiPrices` atualizados quando os providers
    alterarem suas tabelas.
-6. Preservar comprovantes de origem/licença das duas músicas do Pixabay para
+7. Preservar comprovantes de origem/licença das duas músicas do Pixabay para
    eventual contestação de Content ID.
+8. Antes de selecionar `GoogleTTS`, habilitar a Cloud Text-to-Speech API,
+   configurar ADC no worker e revisar faturamento e quotas do projeto Google.
 
 ## Pontos em aberto
 
@@ -108,7 +126,7 @@ do operador:
 Os itens abaixo foram deliberadamente mantidos possíveis, mas não possuem
 prioridade, prazo ou autorização de implementação:
 
-- voltar a usar Google Veo ou Vidu como padrão visual;
+- trocar o provider de `AiVideoGeneration` entre Vidu e Google Veo;
 - adicionar outros bancos de mídia, como Wikimedia ou NASA;
 - publicar diretamente no Instagram ou em outras redes;
 - adicionar clonagem de voz pela interface;
